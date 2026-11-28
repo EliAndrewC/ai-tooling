@@ -147,8 +147,9 @@ sources, never by cutting DSK ones.
    spare time'". A generic "you" ("sometimes you got to") and a your-mom joke stay as they are.
    "We/our" stays too, because the agent is on the team. `lint` flags every you/your for a check.
 
-8. **A rhyme or other sound play survives the verb form.** If inflecting a word breaks it, quote the
-   title whole and add -ing: `"Do it to chew it"-ing`, not "Doing it to chew it" (do/chew rhyme).
+8. **A rhyme survives the adaptation.** If any tweak that makes a title a verb (a changed
+   conjugation, a reworded or added word) breaks a rhyme, either quote the title whole and add -ing
+   (`"Do it to chew it"-ing`, not "Doing it to chew it", which loses do/chew) or strike it.
 
 Glossary for judging titles: a **linger** is staying after stand-up to keep talking about something
 that came up in it. **Puppet** is the configuration-management tool. **Twisted** is the Python web
