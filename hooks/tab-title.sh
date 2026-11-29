@@ -67,6 +67,13 @@
 # subagents, monitors and workflows are never judged, and a shell whose processes can't be found
 # keeps the hourglass. Known false positive: one silent wait longer than the limit (`sleep 3600`, a
 # quiet `tail -f`) shows IDLE until it ends; a polling loop does not (its process set changes).
+# A STANDING WAKE-UP IS NOT WORK EITHER (2026-11-29). The diagram coordinator keeps `make lane-wait`
+# running in the background for good: it blocks until the landing lane owes a line, and is restarted
+# each time it returns. With it, every Stop showed the hourglass although the session was waiting on
+# the lane like it waits on you, and the stall check can't help (it polls). A background shell whose
+# command matches $TAB_TITLE_IGNORE_BG (an extended regex; default: lane-wait, or `l7r-gate lane
+# wait` itself) is left out of every judgment: alone it shows IDLE; beside other work, only that
+# work counts. Set it empty to count every shell.
 # `tab-title.sh __stalled <session pid>` runs one measurement (exit 0 = stalled); the samples are in
 # $RUN_DIR/<session pid>.stall. Tests: test-tab-title.sh.
 # Never fails a hook: every path exits 0 and prints nothing.
@@ -92,20 +99,26 @@ registry_name() {  # registry_name <pid> -> the tab's name in the registry, else
 
 # Bump when the watcher's code changes: a hook call replaces a running watcher of another version
 # (watchers live as long as their tab, which can be weeks).
-WATCH_VERSION=2
+WATCH_VERSION=3
 STALL_SECS="${TAB_TITLE_STALL_SECS:-1800}"
 STALL_CHECK_SECS="${TAB_TITLE_STALL_CHECK_SECS:-60}"
+export TAB_TITLE_IGNORE_BG="${TAB_TITLE_IGNORE_BG-(^|[^[:alnum:]_-])lane-wait([^[:alnum:]_.-]|$)|l7r-gate(\.sh)? lane wait}"
 
 stalled() {  # stalled <session pid>: takes one sample; exit 0 when every background task is a stalled shell
   python3 - "$RUN_DIR/$1.stop.json" "$RUN_DIR/$1.stall" "$STALL_SECS" 2>/dev/null <<'PY'
-import json, os, sys, time
+import json, os, subprocess, sys, time
 stop_path, state_path, limit = sys.argv[1], sys.argv[2], float(sys.argv[3])
 NO = 1  # not stalled, or can't tell: the hourglass stays
+def ignored(t):  # a standing wake-up shell ($TAB_TITLE_IGNORE_BG): not work
+    pat = os.environ.get("TAB_TITLE_IGNORE_BG") or ""
+    if not pat or not isinstance(t, dict) or t.get("type") != "shell":
+        return False
+    return subprocess.run(["grep", "-qE", "--", pat], input=str(t.get("command") or ""), text=True).returncode == 0
 try:
     d = json.load(open(stop_path))
 except Exception:
     sys.exit(NO)
-bg = d.get("background_tasks") or []
+bg = [t for t in (d.get("background_tasks") or []) if not ignored(t)]
 crons = [c for c in (d.get("session_crons") or []) if not (isinstance(c, dict) and c.get("recurring"))]
 if crons or not bg:
     sys.exit(NO)
@@ -268,13 +281,19 @@ case "$state" in
     # (GM 2026-10-01): a periodic report - an hourly sweep update made with CronCreate - lives for
     # days, and between its firings the session is waiting on the GM, so it shows IDLE. A one-shot
     # cron (a wakeup or a reminder) still shows BACKGROUND, as it will bring the session back.
+    # A standing wake-up shell ($TAB_TITLE_IGNORE_BG, e.g. make lane-wait) does not count.
     if printf '%s' "$input" | python3 -c '
-import json, sys
+import json, os, subprocess, sys
+def ignored(t):  # a standing wake-up shell ($TAB_TITLE_IGNORE_BG): not work
+    pat = os.environ.get("TAB_TITLE_IGNORE_BG") or ""
+    if not pat or not isinstance(t, dict) or t.get("type") != "shell":
+        return False
+    return subprocess.run(["grep", "-qE", "--", pat], input=str(t.get("command") or ""), text=True).returncode == 0
 try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(1)
-bg = d.get("background_tasks") or []
+bg = [t for t in (d.get("background_tasks") or []) if not ignored(t)]
 crons = [c for c in (d.get("session_crons") or []) if not (isinstance(c, dict) and c.get("recurring"))]
 sys.exit(0 if bg or crons else 1)' 2>/dev/null; then
       icon=$ICON_BACKGROUND

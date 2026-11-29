@@ -58,6 +58,11 @@ expect working 8 "a one-shot cron keeps the hourglass"
 payload 9 "[$(shell gone)]";                     expect working 9 "a shell with no visible process keeps the hourglass"
 payload 10 "[]";                                 expect working 10 "no background tasks: nothing to judge"
 
+# A standing wake-up (make lane-wait, 2026-11-29) is not work: it never holds the hourglass.
+lw() { printf '{"id":"%s","type":"shell","status":"running","command":"%s"}' "$1" "$2"; }
+LANE="make -C /diagram/.clones/diagram-backlog lane-wait 2>&1 | cut -c1-900"
+payload 11 "[$(shell hung),$(lw lane "$LANE")]"; expect stalled 11 "a hung shell beside lane-wait is judged alone"
+
 # The watcher: the hourglass turns to IDLE on the tab, and comes back when the shell works again.
 sleep 600 & TAB=$!; PIDS+=("$TAB")
 printf '{"pid":%s,"sessionId":"s","name":"My tab"}' "$TAB" > "$T/sessions/$TAB.json"
@@ -89,7 +94,7 @@ out=$(stop 2>&1)
 sleep 0.3
 [ "$(titles)" = "⏳ E2E " ] && ok "Stop with a background shell shows the hourglass" || no "Stop with a background shell shows the hourglass" "($(titles))"
 read -r W V < "$RUN/$SESS.watch"; PIDS+=("$W")
-if ! kill -0 "$OLD" 2>/dev/null && [ "$V" = 2 ] && kill -0 "$W" 2>/dev/null; then ok "an old-version watcher is replaced"; else no "an old-version watcher is replaced" "(watch file: $W $V)"; fi
+if ! kill -0 "$OLD" 2>/dev/null && [ "$V" = 3 ] && kill -0 "$W" 2>/dev/null; then ok "an old-version watcher is replaced"; else no "an old-version watcher is replaced" "(watch file: $W $V)"; fi
 sleep 5
 [ "$(titles)" = "⏳ E2E ✳ E2E " ] && ok "the hook's watcher turns it to IDLE once stalled" || no "the hook's watcher turns it to IDLE once stalled" "($(titles))"
 stop; sleep 0.3
@@ -97,5 +102,15 @@ stop; sleep 0.3
 read -r W2 _ < "$RUN/$SESS.watch"
 [ "$W2" = "$W" ] && ok "a current watcher is kept" || no "a current watcher is kept"
 
+classify() {  # classify <background_tasks json> -> the icon the real hook titles the E2E tab with
+  printf '{"session_id":"e2e","hook_event_name":"Stop","scratchpad_dir":"%s","background_tasks":%s,"session_crons":[]}' \
+    "$T/proj/scratchpad" "$1" | bash "$HOOK" stop
+  sleep 0.3; titles | awk '{print $(NF-1)}'
+}
+[ "$(classify "[$(lw w1 "$LANE")]")" = ✳ ] && ok "make lane-wait alone is IDLE" || no "make lane-wait alone is IDLE"
+[ "$(classify "[$(lw w1 "scripts/gates/l7r-gate.sh lane wait")]")" = ✳ ] && ok "l7r-gate lane wait alone is IDLE" || no "l7r-gate lane wait alone is IDLE"
+[ "$(classify "[$(lw w1 "$LANE"),$(lw w2 "cargo build")]")" = ⏳ ] && ok "other work beside lane-wait keeps the hourglass" || no "other work beside lane-wait keeps the hourglass"
+[ "$(classify "[$(lw w1 "bash lane-wait.sh")]")" = ⏳ ] && ok "a script named lane-wait.sh still counts" || no "a script named lane-wait.sh still counts"
+[ "$(TAB_TITLE_IGNORE_BG= classify "[$(lw w1 "$LANE")]")" = ⏳ ] && ok "an empty TAB_TITLE_IGNORE_BG counts every shell" || no "an empty TAB_TITLE_IGNORE_BG counts every shell"
 echo "passed $PASS, failed $FAIL"
 [ "$FAIL" -eq 0 ]
