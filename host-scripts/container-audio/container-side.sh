@@ -41,7 +41,10 @@ alive() { [ -s "$RUN/$1" ] && grep -q "$2" "/proc/$(cat "$RUN/$1")/cmdline" 2>/d
 
 if ! as_user "pactl -s $SOCK info >/dev/null 2>&1"; then
   # A pipe left by an earlier run makes module-pipe-source refuse to load ("mkfifo: File exists").
-  rm -f "$RUN/mic.fifo" "$RUN/native"
+  # No daemon answers, so a pid file here is stale. Don't drop this: after a container restart it can name
+  # a live, unrelated process, and PulseAudio then refuses to start ("Daemon already running";
+  # 2026-12-05, claude-diagram fell back to the raw device and voice failed).
+  rm -f "$RUN/mic.fifo" "$RUN/native" "$RUN/pid"
   as_user "PULSE_RUNTIME_PATH=$RUN HOME=$RUN pulseaudio -n --daemonize=yes --exit-idle-time=-1 \
     --log-target=file:$RUN/pulseaudio.log \
     -L 'module-native-protocol-unix socket=$RUN/native auth-anonymous=1' \
@@ -50,6 +53,12 @@ if ! as_user "pactl -s $SOCK info >/dev/null 2>&1"; then
     || raw_back "PulseAudio did not start (see $RUN/pulseaudio.log)"
   i=0; until as_user "pactl -s $SOCK info >/dev/null 2>&1"; do i=$((i+1)); [ $i -ge 30 ] && raw_back "PulseAudio did not come up"; sleep 0.2; done
   as_user "pactl -s $SOCK set-default-source hostmic >/dev/null"
+  # A relay or drain that outlived the old daemon writes into the deleted pipe or reads a dead socket:
+  # restart both below.
+  for f in relay.pid drain.pid; do
+    # The loop first, then its cat/parec: an orphaned cat would keep reading the host pipe.
+    alive "$f" "sh" && { p=$(cat "$RUN/$f"); kill "$p"; pkill -P "$p"; } 2>/dev/null; rm -f "$RUN/$f"
+  done
 fi
 # The relay: a plain blocking copy, so the container never runs its own audio clock. It loops because
 # it ends whenever the host side closes the pipe (feeder restart).

@@ -46,6 +46,12 @@ Reproduce: `../test-capture-stall.py plughw:0,3 0.3` (600,000+ POLLERR a second)
   `/etc/asound.conf` each time a recording opens (confirmed 2026-11-26 with a days-old session).
 - **Voice silent in a container:** `install.sh --check`, then `test-container-audio.sh` from that
   project folder. `journalctl --user -u container-audio` shows `mic on` / `mic off` per dictation.
+- **"Voice input is failing repeatedly and has been paused" in a container:** check
+  `podman exec claude-NAME grep -c hostmic /etc/asound.conf`. `0` means the container fell back to the
+  raw device, whose capture fails while the host holds the mic. The reason is in
+  `/tmp/container-audio/pulseaudio.log` in the container. Re-run the container end with
+  `podman exec --user root claude-NAME sh /host-scripts/container-audio/container-side.sh claude-NAME agent`,
+  then run `test-container-audio.sh`.
 - **Back to the raw device by hand:**
   `podman exec --user root claude-NAME cp /etc/asound.conf.raw /etc/asound.conf`. The next launch
   switches it back to the pipe, unless the host service is stopped.
@@ -85,6 +91,13 @@ Reproduce: `../test-capture-stall.py plughw:0,3 0.3` (600,000+ POLLERR a second)
   ends in XRUN.
 - **Don't stop writing when idle.** With the pipe open and no data arriving, a reader blocked; with
   the pipe closed, the relay exits. The feeder writes silence in real time instead.
+- **Don't drop the `$RUN/pid` cleanup before starting PulseAudio.** After a container restart, the
+  stale pid file can name a live, unrelated process. PulseAudio then says "Daemon already running"
+  and refuses to start (2026-12-05, claude-diagram). Reproduce: kill the daemon, write a live pid into
+  `/tmp/container-audio/pid`, then re-run `container-side.sh`.
+- **Don't keep the relay or drain when the daemon restarts.** A surviving relay writes into the
+  deleted pipe and audio never arrives. Kill the loop's child too (`pkill -P`): an orphaned `cat` keeps
+  reading the host pipe and steals audio from the new relay.
 - **Don't set `Nice=-5` on the unit.** A user service may not raise its own priority, so it would fail
   to start.
 
