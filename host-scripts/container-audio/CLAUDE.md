@@ -62,7 +62,7 @@ Reproduce: `../test-capture-stall.py plughw:0,3 0.3` (600,000+ POLLERR a second)
   resource busy", because the host feeder opens the mic 150 ms into every space hold, so voice trips Claude
   Code's "failing repeatedly and has been paused" breaker (3 failed starts in 10 s). Only a restart fixes
   it (`/exit`, `claude --continue`). Until then, dictate into it with the desktop Whisper shortcut
-  (Super+Alt+D, `docs/dictation/` in this-laptop).
+  (Shift+Super+D, `docs/dictation/` in this-laptop).
 
 ## Test
 
