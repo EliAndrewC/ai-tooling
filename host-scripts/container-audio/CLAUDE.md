@@ -43,7 +43,7 @@ Reproduce: `../test-capture-stall.py plughw:0,3 0.3` (600,000+ POLLERR a second)
   unit, the service, the space-bar state and the pipes.
 - **A container picks it up** on its next `launch-container` from its project folder (`--no-shell` is
   enough). Sessions already running switch at their next dictation, with no restart: ALSA re-reads
-  `/etc/asound.conf` each time a recording opens (confirmed 2026-11-26 with a days-old session).
+  `/etc/asound.conf` each time a recording opens (confirmed 2026-11-26 with a days-old session; but see the 2026-12-05 exception below).
 - **Voice silent in a container:** `install.sh --check`, then `test-container-audio.sh` from that
   project folder. `journalctl --user -u container-audio` shows `mic on` / `mic off` per dictation.
 - **"Voice input is failing repeatedly and has been paused" in a container:** check
@@ -55,6 +55,14 @@ Reproduce: `../test-capture-stall.py plughw:0,3 0.3` (600,000+ POLLERR a second)
 - **Back to the raw device by hand:**
   `podman exec --user root claude-NAME cp /etc/asound.conf.raw /etc/asound.conf`. The next launch
   switches it back to the pipe, unless the host service is stopped.
+- **A session that started while the container was on the raw device stays on it**, even after the
+  container switches to the pipe (2026-12-05: the Diagram backlog session never opened a stream on the
+  container's PulseAudio, while a fresh `claude` in the same container dictated fine). Claude Code's
+  built-in audio module seems to keep the device it first resolved. On the raw device it gets "Device or
+  resource busy", because the host feeder opens the mic 150 ms into every space hold, so voice trips Claude
+  Code's "failing repeatedly and has been paused" breaker (3 failed starts in 10 s). Only a restart fixes
+  it (`/exit`, `claude --continue`). Until then, dictate into it with the desktop Whisper shortcut
+  (Super+Alt+D, `docs/dictation/` in this-laptop).
 
 ## Test
 
