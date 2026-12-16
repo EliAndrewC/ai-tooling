@@ -411,9 +411,11 @@ set -g history-limit 100000
 # wrapper, which adds its standing authorizations to every session).
 set -g default-command bash
 # What Claude Code expects: truecolor, a prompt Esc, focus events, and extended
-# keys so Shift+Enter still inserts a newline.
+# keys. The pattern is xterm*, since podman exec gives the client TERM=xterm
+# (xterm-256color never matched, 2026-12-16). GNOME Terminal sends no extended
+# keys: there Shift+Enter comes from the voice-corrections mod.
 set -g default-terminal "tmux-256color"
-set -as terminal-features ",xterm-256color:RGB:extkeys"
+set -as terminal-features ",xterm*:RGB:extkeys"
 set -g extended-keys on
 set -sg escape-time 10
 set -g focus-events on
@@ -422,7 +424,7 @@ set -g set-clipboard on
 # session'"'"'s name (and again on /rename), and tmux keeps it to itself unless told.
 set -g set-titles on
 set -g set-titles-string "#{pane_title}"
-set -as terminal-features ",xterm-256color:title"
+set -as terminal-features ",xterm*:title"
 # The tab title follows a change within a second (the default status refresh is 15 s).
 set -g status-interval 1'
 # Clipboard bridge (2026-10-10): GNOME Terminal ignores OSC 52, so a copy inside tmux never reached the

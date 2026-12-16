@@ -18,11 +18,14 @@
 // checks), applies it to this message, removes the footnote, and tells Claude in a context line.
 
 //
+// Shift+Enter (2026-12-16): makes a new line in GNOME Terminal too; see the ui.key hook below.
+//
 // Draft autosave (2026-11-26): the same poll also keeps the unsent prompt on disk, typed or dictated, so
 // a draft survives the session dying, and one that vanishes from the box without being sent (Esc Esc,
 // Ctrl+C, history recall) is kept too. See saveDraft below and "Unsent drafts" in ../../CLAUDE.md.
 
 import { compile, correct, correctSpan, diffSpan, findFootnotes, stripFootnote } from "./corrector.mjs"
+import { enterAction } from "./shift-enter.mjs"
 
 const POLL_MS = 100
 const SETTLE_MS = 1000
@@ -222,6 +225,14 @@ export function register(on) {
     $.clock.every(POLL_MS, () => tick($).catch(err => log($, `tick failed: ${err && err.message}`)))
     log($, "started")
     return next(e)
+  })
+
+  // Shift+Enter makes a new line (see shift-enter.mjs). The file is read right here, not on the 100 ms tick,
+  // which is too coarse for a quick Shift+Enter. The test kit can't raise ui.key at the prompt: after changing
+  // this, do the live test in ../../CLAUDE.md.
+  on("ui.key", { component: "Prompt", key: "return" }, async ($, e, next) => {
+    const action = await enterAction(e.action, () => $.fs.read(S.dir + "/shift"))
+    return next(action === e.action ? e : { ...e, action })
   })
 
   on("prompt.edit", async ($, e, next) => {

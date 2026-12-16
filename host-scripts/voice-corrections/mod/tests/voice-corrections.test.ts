@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { enterAction } from '../hooks/shift-enter.mjs'
 
 const DIR = '/home/test/.claude/voice-corrections'
 const RULES = JSON.stringify({ rules: [
@@ -246,4 +247,12 @@ test('draft: a failing write never stops a correction', async ($, on) => {
   await w.clock.advance(1500)
   expect(w.fills).toEqual(['the Isawa family, ' + LONG])
   expect(current(w)).toEqual([])                  // and the write really was refused
+})
+
+test('Enter makes a new line only while Shift is held at a prompt it would submit', async () => {
+  expect(await enterAction('chat:submit', async () => '1\n')).toBe('chat:newline')
+  expect(await enterAction('chat:submit', async () => '0\n')).toBe('chat:submit')
+  expect(await enterAction('chat:submit', async () => { throw new Error('ENOENT') })).toBe('chat:submit')
+  expect(await enterAction('autocomplete:accept', async () => '1\n')).toBe('autocomplete:accept')
+  expect(await enterAction(undefined, async () => '1\n')).toBe(undefined)
 })

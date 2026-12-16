@@ -1,7 +1,7 @@
 # Installed to /etc/systemd/system/ by fix-voice-corrections.sh. See spacebar-watch.py's docstring.
 # Runs as the installing user (@USER@, filled in by fix-voice-corrections.sh) with `input` as a supplementary group, so only this process can read keyboards.
 [Unit]
-Description=Publish space-bar held/released state for the voice-corrections Claude Code mod
+Description=Publish space-bar and Shift held/released state for the voice-corrections Claude Code mod
 After=systemd-udev-settle.service
 
 [Service]
@@ -10,6 +10,8 @@ User=@USER@
 Group=@GROUP@
 SupplementaryGroups=input
 ExecStart=/usr/bin/python3 -I /opt/voice-corrections/spacebar-watch.py --state @HOME@/.claude/voice-corrections/spacebar
+# A stale "Shift held" would stop Enter from submitting, so it goes whenever the service stops or crashes.
+ExecStopPost=/bin/rm -f @HOME@/.claude/voice-corrections/shift
 Restart=always
 RestartSec=2
 NoNewPrivileges=yes

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # fix-voice-corrections.sh: install spacebar-watch, the system service that tells the voice-corrections
-# Claude Code mod whether the space bar is held (so it never rewrites the prompt box mid-dictation).
+# Claude Code mod whether the space bar is held (so it never rewrites the prompt box mid-dictation) and
+# whether Shift is (so Shift+Enter makes a new line, which GNOME Terminal can't tell from Enter).
 # Reading keyboards needs the root:input devices; the service runs as you with `input` as a supplementary
 # group, so no other process gains keyboard access. See host-scripts/voice-corrections/CLAUDE.md
 # (Voice corrections) and spacebar-watch.py's docstring.
@@ -30,6 +31,11 @@ check() {
   else
     echo "state file: missing ($STATE_DIR/spacebar)"
   fi
+  case "$(cat "$STATE_DIR/shift" 2>/dev/null)" in
+    1) echo "shift: held" ;;
+    0) echo "shift: up" ;;
+    *) echo "shift: state file missing, so Shift+Enter submits (re-run fix-voice-corrections.sh)" ;;
+  esac
 }
 
 case "${1:-}" in
@@ -40,8 +46,8 @@ case "${1:-}" in
     sudo rm -f "/etc/systemd/system/$UNIT"
     sudo rm -rf /opt/voice-corrections
     sudo systemctl daemon-reload
-    rm -f "$STATE_DIR/spacebar"
-    echo "Removed. The mod falls back to correcting on submit only."
+    rm -f "$STATE_DIR/spacebar" "$STATE_DIR/shift"
+    echo "Removed. The mod falls back to correcting on submit only, and Shift+Enter submits."
     exit 0 ;;
   "") ;;
   *) echo "usage: $0 [--check|--undo]" >&2; exit 2 ;;
