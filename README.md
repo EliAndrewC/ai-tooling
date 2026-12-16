@@ -12,7 +12,7 @@ host runs Linux with systemd user services, and some comments mention my own pro
 |---|---|
 | `hooks/` | User-level Claude Code hooks (they run in every project), each with a test. `install.sh` copies them into `~/.claude/hooks/`, and `settings.example.json` has the `hooks` block for `~/.claude/settings.json`. |
 | `host-scripts/` | `launch-container.sh` (one podman dev container per repo, with `~/.claude` shared), the read-only `/host-scripts` mount plus a queue where containers *propose* host-script changes, a tmux-to-desktop clipboard bridge, read-only host diagnostics for containers, and the voice-corrections mod. |
-| `memwatch/` | `memwatch` (tells every Claude session about memory warnings and OOM kills in the containers' cgroup), memguard (kills the biggest non-Claude process when the containers thrash, then tells the session that owned it), and `cmem` (memory in use against the cap). |
+| `memwatch/` | `memwatch` (tells every Claude session about memory warnings and OOM kills in the containers' cgroup), memguard (kills the biggest non-Claude process when the containers thrash, then tells the session that owned it), and `cmem` (the containers' memory against the cap, CPU and disk). |
 | `spinner-verbs/` | Extra Claude Code spinner verbs: about 240 made from an office running joke (a fake band's song titles), plus themed categories from a public collection. See [Spinner verbs](#spinner-verbs) below. |
 | `docs/` | Standalone write-ups, e.g. `bypass-prompt-timeout.md`. |
 

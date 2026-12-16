@@ -1,9 +1,12 @@
 #!/bin/bash
-# cmem: how much of the Claude containers' shared memory cap is in use, and how much is left.
+# cmem: how the Claude containers and the laptop are doing: memory against the containers' cap, CPU, disk.
 # Uses the same measure as memwatch (memlib.sh: in use = memory.current less file and dentry/inode
 # caches the kernel frees on demand; mapped program code counts as in use), so
 # "left before warning" matches when sessions get the LOW MEMORY WARNING. Also shows the laptop's
 # own free RAM, since the containers can't use more than the host has. No root needed.
+# CPU section: share of the whole laptop's CPU over the ~1 s this script runs, and how much of the last 10 s
+# something had to wait for CPU or disk (PSI "some"). Containers waiting for CPU is normal: they have a low
+# weight so the desktop goes first. The desktop waiting is what makes the laptop feel slow.
 # Disk section: live df, plus per-container sizes and their 1 h / 1 day change from cdisk-scan.sh's
 # cache (user timer cdisk-scan.timer; a live du of a big container layer takes minutes).
 #   cmem                   one snapshot
@@ -44,6 +47,14 @@ claudes() {  # "3 sessions" or "3 sessions + 2 headless": claude processes in a 
 if [ ! -d "$SLICE" ]; then
   echo "No containers slice ($SLICE); no containers running?"; exit 1
 fi
+
+# First CPU sample; the second is taken at the CPU section, at least 1 s later.
+scopes() { local d; for d in "$SLICE"/libpod-*.scope; do case "$d" in */libpod-conmon-*) ;; *) [ -d "$d" ] && echo "$d" ;; esac; done; }
+usec() { local k v; while read -r k v; do [ "$k" = usage_usec ] && { echo "$v"; return; }; done 2>/dev/null < "$1/cpu.stat"; }
+ticks() { awk '/^cpu /{t=0; for(i=2;i<=9;i++) t+=$i; printf "%.0f %.0f\n", t, t-$5-$6; exit}' /proc/stat; }  # total, busy
+declare -A CPU0
+cpu_sample0() { local d; T0=${EPOCHREALTIME/./}; read -r TOT0 BUSY0 < <(ticks); for d in "$SLICE" $(scopes); do CPU0[$d]=$(usec "$d"); done; }
+cpu_sample0
 
 cap=""
 for f in memory.max memory.high; do
@@ -90,6 +101,36 @@ if [ -n "$cap" ] && (( host_avail < left )); then
   echo "  NOTE: the host has less free than the containers' cap allows; host RAM is the real limit."
 fi
 
+# CPU: the second sample. Percentages are of the whole laptop (all threads = 100%).
+waited=$(( ${EPOCHREALTIME/./} - T0 ))
+(( waited < 1000000 )) && sleep "$(awk -v w="$waited" 'BEGIN{printf "%.3f", (1000000 - w) / 1000000}')"
+T1=${EPOCHREALTIME/./}; read -r TOT1 BUSY1 < <(ticks); ncpu=$(nproc --all)
+share() {  # <cgroup dir>: its CPU use since the first sample, in tenths of a % of the laptop; none if it's new
+  local now; now=$(usec "$1"); [ -n "$now" ] && [ -n "${CPU0[$1]:-}" ] || return 1
+  echo $(( (now - CPU0[$1]) * 1000 / ((T1 - T0) * ncpu) ))
+}
+pct() { printf "%3d%%" $(( ($1 + 5) / 10 )); }
+busy=$(( TOT1 > TOT0 ? (BUSY1 - BUSY0) * 1000 / (TOT1 - TOT0) : 0 ))
+echo
+echo "CPU ($ncpu threads, over the last $(awk -v u=$((T1 - T0)) 'BEGIN{printf "%.1f", u/1000000}') s)"
+printf "  %-20s %s busy   (load %s)\n" "laptop" "$(pct "$busy")" "$(cut -d' ' -f1-3 /proc/loadavg)"
+for d in $(scopes); do
+  id=${d##*/libpod-}; id=${id%.scope}
+  c=$(share "$d") && printf "    %-18s %s\n" "${NAME[$id]:-${id:0:12}}" "$(pct "$c")"
+done
+rest=$(( busy - $(share "$SLICE" || echo 0) )); (( rest < 0 )) && rest=0
+printf "    %-18s %s\n" "everything else" "$(pct "$rest")"
+some10() {  # <cpu|io> <cgroup dir>...: the highest "some avg10" among them
+  local r=$1 d; shift
+  for d; do cat "$d/$r.pressure" 2>/dev/null; done | awk '/^some/{sub("avg10=","",$2); if ($2+0>m) m=$2+0} END{printf "%3.0f%%", m}'
+}
+UM=${SLICE%%/claude.slice*}  # user@.service; Xorg runs outside it, in the login session's scope
+xorg=$(pgrep -x Xorg | head -1); xorg=${xorg:+/sys/fs/cgroup$(sed -n 's/^0:://p' "/proc/$xorg/cgroup" 2>/dev/null)}
+printf "  %-21s %6s %6s\n" "waiting, last 10 s" "CPU" "disk"
+printf "    %-19s %6s %6s\n" "containers" "$(some10 cpu "$SLICE")" "$(some10 io "$SLICE")"
+printf "    %-19s %6s %6s   (if this climbs, the laptop feels slow)\n" "desktop + apps" \
+  "$(some10 cpu "$UM/session.slice" "$UM/app.slice" $xorg)" "$(some10 io "$UM/session.slice" "$UM/app.slice" $xorg)"
+
 # Disk: live df for the totals; per-container sizes from cdisk-scan's cache (a live du takes minutes).
 STORAGE="${CDISK_STORAGE:-$HOME/.local/share/containers/storage}"
 HIST="${CDISK_HISTORY:-$HOME/.cache/cmem/disk-history.tsv}"
@@ -102,30 +143,41 @@ if [ ! -s "$HIST" ]; then
   echo "   Run one now: systemctl --user start cdisk-scan; not installed? see ~/ai-tooling/memwatch/CLAUDE.md)"
 else
   awk -F'\t' -v now="$(date +%s)" -v used="$d_used" '
-    function delta(have, k) {  # have: 1 = vs the ~1 h scan, 2 = vs the ~1 day scan
-      if (have == 1 && h && (k in ph)) return sprintf("%+8.1f", (cur[k] - ph[k]) / 1024)
-      if (have == 2 && d && (k in pd)) return sprintf("%+8.1f", (cur[k] - pd[k]) / 1024)
-      return sprintf("%8s", "-")
+    # own files + checkout of container k in scan t; "" if that scan lacks a part the latest one has
+    function total(t, k,   c) {
+      c = "checkout:" k
+      if (!((t, k) in v) || ((L, c) in v && !((t, c) in v))) return ""
+      return v[t, k] + (((t, c) in v) ? v[t, c] : 0)
     }
-    function row(label, k) { printf "  %-31s %8.1f %s %s\n", label, cur[k] / 1024, delta(1, k), delta(2, k) }
-    { ts[NR] = $1; nm[NR] = $2; mb[NR] = $3; if ($1 > L) L = $1 }
+    function rest(t,   i, x, sum) {  # what is left of df once every item of scan t is taken off
+      if (!((t, "_used") in v)) return ""
+      for (i = 1; i <= n; i++) if (((L, "checkout:" order[i]) in v) && ((t, order[i]) in v) && total(t, order[i]) == "") return ""
+      for (i = 1; i <= NR; i++) if (ts[i] == t && nm[i] != "_used") sum += mb[i]
+      return v[t, "_used"] - sum
+    }
+    function diff(t, a, b) { return (t && b != "") ? sprintf("%+8.1f", (a - b) / 1024) : sprintf("%8s", "-") }
+    function past(t, k) { return ((t, k) in v) ? v[t, k] : "" }
+    function gb(x) { return sprintf("%9.1f", x / 1024) }
+    { ts[NR] = $1; nm[NR] = $2; mb[NR] = $3; v[$1, $2] = $3; if ($1 > L) L = $1 }
     END {
       h = 0; d = 0  # reference scans: the newest at least ~1 h / ~1 day before the latest
       for (i = 1; i <= NR; i++) {
         if (ts[i] <= L - 3300 && ts[i] > h) h = ts[i]
         if (ts[i] <= L - 85000 && ts[i] > d) d = ts[i]
       }
-      for (i = 1; i <= NR; i++) {
-        if (ts[i] == L) { cur[nm[i]] = mb[i]; if (nm[i] !~ /^_/) order[++n] = nm[i] }
-        if (h && ts[i] == h) ph[nm[i]] = mb[i]
-        if (d && ts[i] == d) pd[nm[i]] = mb[i]
-      }
-      printf "  %-31s %8s %8s %8s\n", "containers (scanned " int((now - L) / 60) " min ago)", "GB", "1 h", "1 day"
+      for (i = 1; i <= NR; i++) if (ts[i] == L && nm[i] !~ /^_|^checkout:/) order[++n] = nm[i]
+      # Split what df said at the scan, not now: else everything written since lands in "everything else".
+      printf "  %-31s %+5.1f GB\n", "since the scan " int((now - L) / 60) " min ago", (used - v[L, "_used"]) / 1024
+      printf "  %-20s %9s %9s %9s %8s %8s\n", "at the scan, in GB", "inside", "checkout", "total", "1 h", "1 day"
       for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)  # biggest first
-        if (cur[order[j]] > cur[order[i]]) { t = order[i]; order[i] = order[j]; order[j] = t }
-      for (i = 1; i <= n; i++) { row("  " order[i], order[i]); pod += cur[order[i]] }
-      row("images + unused old layers", "_images"); pod += cur["_images"]
-      printf "  %-31s %8.1f   (your files, repos the containers mount, system)\n", "everything else", (used - pod) / 1024
+        if (total(L, order[j]) > total(L, order[i])) { t = order[i]; order[i] = order[j]; order[j] = t }
+      for (i = 1; i <= n; i++) {
+        k = order[i]; c = "checkout:" k; a = total(L, k)
+        printf "  %-20s %s %s %s %s %s\n", k, gb(v[L, k]), ((L, c) in v) ? gb(v[L, c]) : sprintf("%9s", "-"), gb(a), diff(h, a, total(h, k)), diff(d, a, total(d, k))
+      }
+      printf "  %-40s %s %s %s\n", "container images + unused old layers", gb(v[L, "_images"]), diff(h, v[L, "_images"], past(h, "_images")), diff(d, v[L, "_images"], past(d, "_images"))
+      a = rest(L)
+      printf "  %-40s %s %s %s\n", "everything else (your files, system)", gb(a), diff(h, a, rest(h)), diff(d, a, rest(d))
     }
   ' "$HIST"
 fi

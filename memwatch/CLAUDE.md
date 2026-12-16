@@ -20,17 +20,36 @@ systemctl --user enable --now memwatch`; for cmem's disk figures `cp memwatch/cd
 in use (memlib.sh's measure, same as memwatch; also per container with its Claude sessions; a `claude` process with a terminal counts as a session, one without, e.g. `claude -p` launched by a script, as "headless") + caches (file cache and dentry/inode cache, freed
 on demand) + unused = cap, and prints AVAILABLE = unused + caches (and how much is left before
 the memwatch warning), plus the laptop's `MemAvailable` (free + droppable file cache; excludes tmpfs/shmem). The figures are rounded so the column adds up. Use it before starting another container session. `cmem --watch` (or `-w`) refreshes every 10 s, `cmem --watch 3` every 3 s; the terminal title reads `cmem` while it runs and is restored on Ctrl-C (xterm title stack, which gnome-terminal supports).
+Below that it prints CPU and disk (next sections).
 htop can't show this split: it only shows the whole laptop. If the laptop has less available than
 the containers have left, the laptop's RAM is the real limit, and `cmem` says so.
 
+## `cmem` CPU section (2026-12-16)
+
+Share of the whole laptop's CPU (all threads = 100%) for the laptop, each container and everything else, from
+two samples at least 1 s apart (`/proc/stat`, each scope's `cpu.stat`), so `cmem` takes about a second. Then how
+much of the last 10 s something waited for CPU or disk (PSI "some" avg10), for the containers' slice and for the
+desktop (the highest of `session.slice`, `app.slice` and Xorg's scope). Containers waiting for CPU is by design:
+`claude.slice` has a low weight so the desktop goes first. The desktop row is the one that means a slow laptop.
+Test: `podman exec <c> timeout 5 sh -c 'while :; do :; done'` shows as 100/threads % for that container.
+
 ## `cmem` Disk section and `cdisk-scan` (2026-11-25)
 
-`cmem` also prints the disk: live `df` (used, free, % free), each container's writable layer (what it wrote
-outside its bind mounts: `/tmp`, `~/.cache`, build caches) with its change over ~1 h and ~1 day, "images +
-unused old layers", and "everything else" (host files, the repos containers mount, system). Under 10% free
+`cmem` also prints the disk: live `df` (used, free, % free), then per container "inside" (its writable layer: what
+it wrote outside its bind mounts: `/tmp`, `~/.cache`) and "checkout" (the repo folder on the host that it works in,
+since 2026-12-16), with the total's change over ~1 h and ~1 day, "container images + unused old layers", and
+"everything else" (host files, system; the checkouts are taken off). The checkout counts whole, untracked build
+caches included: one project keeps 200+ GB of Rust build cache there only so it survives a container rebuild.
+The split comes from what `df` said at the scan, with growth since on its own line, since a build cache moves
+by GBs an hour and that drift would otherwise land in "everything else". Deltas show `-` until a reference scan has the
+same parts. Under 10% free
 it prints a NOTE. Per-container sizes come from `cdisk-scan.sh`'s cache, `~/.cache/cmem/disk-history.tsv`
-(`<epoch> TAB <name> TAB <MB>`, 8 days kept; `_images`, `_used`), because a live `du` of a 200 GB layer
+(`<epoch> TAB <name> TAB <MB>`, 8 days kept; `checkout:<container>`, `_images`, `_used`), because a live `du` of a 200 GB layer
 takes 2-4 min. The figures for a container you just stopped linger until the next scan.
+
+The checkout is the bind mount whose destination is the container's working directory. `du` exiting 1 is normal (files
+vanish under it during a build) and its totals are used; before 2026-12-16 that failed the whole scan, about 1 in 12.
+Podman's `--format` turns tabs into spaces: keep `|` as the separator.
 
 The scan must never be what slows the laptop (its freezes are disk stalls). So: hourly; idle I/O class +
 nice 19 + `IOWeight=10`/`CPUWeight=10` like `claude.slice` (idle class only works because the NVMe scheduler
