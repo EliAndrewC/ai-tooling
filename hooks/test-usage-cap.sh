@@ -32,7 +32,7 @@ pre() {  # tool [command] [sid]
     "$1" "${2:-}" "${3:-s1}" | python3 "$TOOL" hook pre
 }
 
-check "statusline prints" '^Eli · 7d 60% \(resets [A-Z][a-z]{2} [0-9:]+[ap]m\) · cap 90%$' "$(usage 60)"
+check "statusline prints" '^Eli · 7d 60% · cap 90%$' "$(usage 60)"
 check "unarmed post silent" '^$' "$(post)"
 check "unarmed pre silent" '^$' "$(usage 80 >/dev/null; pre Agent)"
 usage 60 >/dev/null
@@ -135,6 +135,21 @@ check "backstop: running subagent's edit passes" '^$' "$(printf '{"session_id":"
 check "eli at 84 (cap 80): not blocked" '^$' "$(sread e5 eli 84 >/dev/null; pre Agent "" e5)"
 check "eli at 85: blocked" '"deny"' "$(sread e5 eli 85 >/dev/null; pre Agent "" e5)"
 check "raising lifts the backstop" '^$' "$(python3 "$TOOL" cap 90 >/dev/null; pre Agent "" e5)"
+check "cap 95: hard stop at 100 stays" 'hard stop at 100%$' "$(CLAUDE_CODE_SESSION_ID=e5 python3 "$TOOL" cap 95)"
+check "cap 99: no hard stop" 'soft cap 99%, no hard stop$' "$(CLAUDE_CODE_SESSION_ID=e5 python3 "$TOOL" cap 99)"
+check "cap 99: not blocked even at 104" '^$' "$(sread e5 eli 104 >/dev/null; pre Agent "" e5)"
+check "cap 99: wind-down says no hard stop" 'no hard stop at this cap' "$(sread e6 eli 99.5 >/dev/null; spost e6)"
+# cap off (Eli, 2026-12-17): no wind-down, no hard stop, no `cap` segment; a number turns it back on
+check "cap off" '^Eli <eli@example.org>: soft cap off, no wind-down, no hard stop$' "$(CLAUDE_CODE_SESSION_ID=e5 python3 "$TOOL" cap off)"
+check "cap off: statusline has no cap segment" '^Eli · 7d 99%$' "$(sread o1 eli 99)"
+check "cap off: no wind-down at 99" '^$' "$(spost o1)"
+check "cap off: not blocked at 104" '^$' "$(sread o1 eli 104 >/dev/null; pre Agent "" o1)"
+check "cap off: listed as off" '^Eli <eli@example.org>: soft cap off' "$(python3 "$TOOL" cap | grep Eli)"
+check "cap off: alex untouched" '^Alex.*soft cap [0-9]+%' "$(python3 "$TOOL" cap | grep Alex)"
+check "cap off: status says off" 'soft cap off, no wind-down, no hard stop' "$(CLAUDE_CODE_SESSION_ID=o1 python3 "$TOOL" status)"
+check "bad cap word refused" 'must be a number in \(0, 100\] or off' "$(python3 "$TOOL" cap banana 2>&1)"
+check "a number turns it back on" 'cap 90%$' "$(python3 "$TOOL" cap 90 >/dev/null; sread o1 eli 50)"
+python3 "$TOOL" cap 90 >/dev/null
 # a new week: the old window's figure is stale and ignored; the next week warns again
 sread w1 eli 96 1 >/dev/null
 check "reset window: stale figure ignored" '^$' "$(spost w1; pre Agent "" w1)"
@@ -157,7 +172,8 @@ echo '{"claudeAiOauth":{"accessToken":"tokB","refreshToken":"refB"}}' >"$ACCTS/c
 check "unknown token, lookup fails: profile fallback" '^Alex · ' "$(tok)"
 
 # the 5-hour window is gone (2026-11): never shown, even if Claude Code still sends it
-check "no 5h segment" '^Eli · 7d 60% \(resets [^)]*\) · cap 90%$' "$(usage 60)"
+check "no reset note (Eli, 2026-12-17)" '^$' "$(usage 60 | grep resets)"
+check "no 5h segment" '^Eli · 7d 60% · cap 90%$' "$(usage 60)"
 
 # the page-session segment (2026-11-24): a queue started in this session's repository, which brief is running and
 # how long since its session last wrote; nothing when no queue is live
@@ -177,26 +193,71 @@ check "no queue: no pages segment" 'cap 90%$' "$(pg)"
 printf 'started sidA s1-write.md\nended sidA rc=0\nALL DONE\n' >"$RUN"
 check "an ended queue: no pages segment" 'cap 90%$' "$(pg)"
 printf 'started sidA s1-write.md\n' >"$RUN"; : >"$TDIR/sidA.jsonl"
-check "a running session: active" 'pages #1 s1-write · active [0-9]+s ago$' "$(pg)"
-check "seen from a directory below the root" 'pages #1 s1-write · active' "$(pg "$REPO/sub/dir")"
-check "seen from inside .git" 'pages #1 s1-write · active' "$(pg "$REPO/.git/page-sessions")"
+check "a running session: one researcher" '1 researcher$' "$(pg)"
+check "seen from a directory below the root" '1 researcher$' "$(pg "$REPO/sub/dir")"
+check "seen from inside .git" '1 researcher$' "$(pg "$REPO/.git/page-sessions")"
+RUN2="$REPO/.git/page-sessions/run-bbbb.log"; printf 'started sidC s1-write.md\n' >"$RUN2"; : >"$TDIR/sidC.jsonl"
+check "two queues running: a count, never a brief (2026-12-13)" '· 2 researchers$' "$(pg)"
+rm "$RUN2" "$TDIR/sidC.jsonl"
 check "another repository sees nothing" 'cap 90%$' "$(pg "$PROJ")"
 printf 'started sidA s1-write.md\nended sidA rc=0\ncontinued sidA -> sidB\nstarted sidB continue.md\n' >"$RUN"; : >"$TDIR/sidB.jsonl"
-check "a continuation names its first brief" 'pages #2 s1-write \(cont\.\) · active' "$(pg)"
+check "a continuation is the same researcher" '1 researcher$' "$(pg)"
 touch -d '9 minutes ago' "$RUN" "$TDIR/sidB.jsonl"
-check "no write for minutes: QUIET" 'pages #2 s1-write \(cont\.\) · QUIET 9m$' "$(pg)"
+check "no write for minutes: QUIET" '1 researcher · QUIET 9m$' "$(pg)"
 rm "$FPROC/4242/cmdline"
-check "silent with its runner gone: DEAD" 'pages #2 s1-write \(cont\.\) · DEAD 9m \(its runner is gone' "$(pg)"
+check "silent with its runner gone: DEAD" '1 researcher · DEAD 9m \(its runner is gone' "$(pg)"
 check "an unreadable /proc never calls a queue dead" 'QUIET 9m$' "$(USAGE_CAP_PROC=/nonexistent pg)"
 printf 'l7r-gate\0page-session\0--work\0%s\0name\0[]\0[]\0%s\0' "$REPO" "$RUN" >"$FPROC/4242/cmdline"
 mkdir -p "$TDIR/sidB/subagents"; : >"$TDIR/sidB/subagents/agent-1.jsonl"
-check "a subagent's write counts as activity" 'pages #2 s1-write \(cont\.\) · active' "$(pg)"
+check "a subagent's write counts as activity" '1 researcher$' "$(pg)"
 rm -r "$TDIR/sidB"; printf 'started sidA s1-write.md\nended sidA rc=0\n' >"$RUN"
-check "between two sessions" 'pages #1 s1-write · between sessions$' "$(pg)"
+check "between two sessions" '1 researcher$' "$(pg)"
 touch -d '13 hours ago' "$RUN" "$TDIR/sidA.jsonl"
 check "a dead runner's log is forgotten" 'cap 90%$' "$(pg)"
 printf 'started sidA s1-write.md\nSTOPPED s2-write.md: over the cap\n' >"$RUN"
 check "a stopped queue: no pages segment" 'cap 90%$' "$(pg)"
+# WHY (2026-12-07): page sessions moved to a worktree (`--work <repo>/.worktrees/pages`), whose transcripts sit under that
+# directory's project folder, not the repository root's - the segment read only the run log's mtime and showed a working
+# session QUIET 29m. The transcript folder comes from the runner's --work directory.
+WORK="$REPO/.worktrees/pages"; WDIR="$PROJ/$(printf %s "$WORK" | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$WORK" "$WDIR"
+printf 'l7r-gate\0page-session\0--work\0%s\0name\0[]\0[]\0%s\0' "$WORK" "$RUN" >"$FPROC/4242/cmdline"
+printf 'started sidW s1-write.md\n' >"$RUN"; touch -d '20 minutes ago' "$RUN"; : >"$WDIR/sidW.jsonl"
+check "a session in a worktree: its transcript there counts" '1 researcher$' "$(pg)"
+mkdir -p "$WDIR/sidW/subagents"; touch -d '20 minutes ago' "$WDIR/sidW.jsonl"; : >"$WDIR/sidW/subagents/agent-1.jsonl"
+check "a session in a worktree: its subagent's write counts" '1 researcher$' "$(pg)"
+rm -r "$WDIR/sidW"
+check "a session in a worktree, quiet: QUIET from its transcript" '1 researcher · QUIET 20m$' "$(pg)"
+
+# A project's status segment (2026-12-05): the nearest executable scripts/statusline-segment above the session's
+# directory adds its first line and drops the reset note; absent, failing or slow (past 0.5 s): no segment, the note kept.
+SEG=$(mktemp -d); mkdir -p "$SEG/repo/scripts" "$SEG/repo/sub" "$SEG/plain"
+export USAGE_CAP_SEGMENT_CACHE="$SEG/cache"
+seg() {  # dir -> the status line run from it
+  printf '{"session_id":"s9","rate_limits":{"seven_day":{"used_percentage":60,"resets_at":9999999999}},"workspace":{"current_dir":"%s"}}' "$1" \
+    | python3 "$TOOL" statusline
+}
+printf '#!/bin/sh\necho "b 2 · tier idle"\necho second\n' >"$SEG/repo/scripts/statusline-segment"; chmod +x "$SEG/repo/scripts/statusline-segment"
+check "segment appended, reset note dropped" '^Eli · 7d 60% · cap [0-9]+% · b 2 · tier idle$' "$(seg "$SEG/repo/sub")"
+check "no segment outside the project" '^Eli · 7d [0-9]+% · cap [0-9]+%$' "$(seg "$SEG/plain")"
+printf '#!/bin/sh\nexit 3\n' >"$SEG/repo/scripts/statusline-segment"
+check "a failing redraw keeps the last good segment (2026-12-06: it flickered)" '· b 2 · tier idle$' "$(seg "$SEG/repo")"
+check "the failure is logged with its cause" 'exit 3' "$(cat "$SEG/cache/failures.log")"
+rm -rf "$SEG/cache"
+check "a failing segment shows nothing" '7d [0-9]+% · cap [0-9]+%$' "$(seg "$SEG/repo")"
+printf '#!/bin/sh\nsleep 2\necho late\n' >"$SEG/repo/scripts/statusline-segment"
+check "a slow segment is skipped" '7d [0-9]+% · cap [0-9]+%$' "$(seg "$SEG/repo")"
+check "a slow segment's failure is logged as a timeout" 'timeout 0.5s' "$(cat "$SEG/cache/failures.log")"
+OLD="$SEG/cache/$(printf '%s' "${SEG#/}/repo" | tr / _)"; mkdir -p "$SEG/cache"; printf 'b 2 · old' >"$OLD"; touch -d '2 minutes ago' "$OLD"
+check "a last good segment past 60 s is not shown" '7d [0-9]+% · cap [0-9]+%$' "$(seg "$SEG/repo")"
+LONG="$(printf 'x%.0s' $(seq 1 120))"
+printf '#!/bin/sh\necho "%s"\n' "$LONG" >"$SEG/repo/scripts/statusline-segment"; chmod +x "$SEG/repo/scripts/statusline-segment"
+check "past the width the front parts go, the segment kept" "^${LONG}\$" "$(seg "$SEG/repo")"
+printf '#!/bin/sh\necho "b 2 · tier idle"\n' >"$SEG/repo/scripts/statusline-segment"
+check "within the width the front parts stay" '^Eli · 7d 60% · cap [0-9]+% · b 2 · tier idle$' "$(seg "$SEG/repo")"
+chmod -x "$SEG/repo/scripts/statusline-segment"
+check "a segment not executable is ignored" '^Eli · 7d [0-9]+% · cap [0-9]+%$' "$(seg "$SEG/repo")"
+rm -rf "$SEG"
+check "no ctx segment" '^Eli · 7d 60% · cap [0-9]+%$' "$(printf '{"session_id":"s9","rate_limits":{"seven_day":{"used_percentage":60,"resets_at":9999999999}},"context_window":{"used_percentage":54}}' | python3 "$TOOL" statusline)"
 
 printf 'usage-cap self-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -32,8 +32,9 @@ UNREADABLE INPUT: the ScheduleWakeup layer fails CLOSED (a call that cannot be s
 loop is refused); the Stop layer fails OPEN (without the transcript it cannot tell a wakeup from a
 reminder Eli asked for).
 
-STANDS ASIDE in a project that wires its own copy (`$CLAUDE_PROJECT_DIR/scripts/hooks/wakeup-hooks.sh`,
-i.e. diagram and its clones), so a session there is not told everything twice.
+STANDS ASIDE in a project that wires its own copy (`$CLAUDE_PROJECT_DIR/scripts/hooks/wakeup-hooks.sh`, or since its port
+`rust/guard/src/guards/wakeup_hooks.rs`: diagram and its trees), so a session there is not told everything twice; the Stop
+entry in ~/.claude/settings.json tests the same files before Python starts (2026-12-16, diagram 477 T627).
 
 Wired in ~/.claude/settings.json: PreToolUse (matcher ScheduleWakeup) -> `wakeup-guard.py pretool`,
 Stop -> `wakeup-guard.py stop`. Tests: bash ~/.claude/hooks/test-wakeup-guard.sh
@@ -44,6 +45,10 @@ import os
 import sys
 
 SENTINEL = "<<autonomous-loop-dynamic>>"
+
+# A project's own copy of this guard, any of these files under its root: diagram's shell until its port, its Rust guard since
+# (2026-12-16, diagram 477 T627: the shell's path alone missed the port, and every diagram Stop read the whole transcript here).
+OWN_COPIES = (("scripts", "hooks", "wakeup-hooks.sh"), ("rust", "guard", "src", "guards", "wakeup_hooks.rs"))
 
 
 def is_loop_prompt(text):
@@ -139,7 +144,7 @@ def main(argv):
         return 0
     raw = sys.stdin.read()  # always drained first: a writer must never meet a closed pipe
     project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
-    if project and os.path.exists(os.path.join(project, "scripts", "hooks", "wakeup-hooks.sh")):
+    if project and any(os.path.exists(os.path.join(project, *own)) for own in OWN_COPIES):
         return 0  # the project wires its own copy (diagram)
     verdict, detail = decide(mode, raw)
     if verdict == "PASS":

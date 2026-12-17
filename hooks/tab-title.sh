@@ -240,6 +240,11 @@ for f in os.listdir(sd):
 me = next((d for d in regs if d.get("sessionId") == sid), None)
 if me is None:
     sys.exit(0)
+if str(me.get("entrypoint") or "").startswith("sdk"):
+    # A headless `claude -p` (entrypoint sdk-cli; the diagram lane runner tier-cycle and repairs) has no tab of its own.
+    # Started from a tab shell, it inherits that tab TMUX_PANE, registers the pane as its own, and used to write its
+    # derived name ("coordinator-fa") over the tab title (GM, 2026-12-05). It never titles anything.
+    sys.exit(0)
 tab = me
 if not me.get("tmux") and me.get("jobId"):
     tab = next((d for d in regs if d.get("parkedJobId") == me["jobId"]), None)

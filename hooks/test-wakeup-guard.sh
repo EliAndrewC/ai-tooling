@@ -117,6 +117,12 @@ PROJECT="$T/diagram" wake_call "$T/plain.jsonl" "fallback" "$WAKE_PROMPT"; rc=$?
 PROJECT="$T/diagram" stop_call s9 "$T/plain.jsonl" "[$(cron 43582eac "$WAKE_PROMPT")]"; rc=$?
 [ "$rc" -eq 0 ] && ok "...and on the turn end" || no "blocked beside the project's own copy" "(rc=$rc)"
 
+# 2026-12-16 (diagram 477 T627): diagram's guard is the Rust binary's now, its shell gone, so the stand-aside missed it and every
+# diagram Stop read the whole transcript in Python, 5.2 s median against the hook's 10 s timeout
+mkdir -p "$T/rusty/rust/guard/src/guards" && touch "$T/rusty/rust/guard/src/guards/wakeup_hooks.rs"
+PROJECT="$T/rusty" stop_call s10 "$T/plain.jsonl" "[$(cron 43582eac "$WAKE_PROMPT")]"; rc=$?
+[ "$rc" -eq 0 ] && ok "...and beside the project's Rust copy" || no "blocked beside the project's Rust copy" "(rc=$rc)"
+
 echo
 echo "  test-wakeup-guard: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

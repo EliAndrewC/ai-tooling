@@ -4,7 +4,7 @@
 THE SOFT CAP (always on; Eli, 2026-10-24). When an account's 7-day usage reaches its cap (default 90%), each session
 on that account is told once, at its next tool call, to wind down: finish the step in hand, commit, push to a branch
 where the project uses them, write down where it stopped, and stop - not finish the task. At cap + 5 new work is
-refused (BACKSTOP). Caps are per Claude account: two people can share one laptop, the login flips often, and a
+refused (BACKSTOP), unless that would pass 100%: then there is no hard stop. Caps are per Claude account: two people can share one laptop, the login flips often, and a
 project container can always run as the other account while a host tab runs as the first. Raising the cap re-arms the message at the
 new number ("warned" records the cap and window it fired at), lowering it below the usage fires it at once, and the
 weekly reset clears it. `continue` is not needed: once warned, a session hears nothing more until the cap changes,
@@ -26,6 +26,8 @@ updates when the status line redraws (after each message, and every `statusLine.
 Commands (the session runs these; CLAUDE_CODE_SESSION_ID names the session):
   cap                                         every account's soft cap and latest reading
   cap <N> [--account <email or name>]         set a soft cap (this session's account by default)
+  cap off [--account <email or name>]         turn it off: no wind-down, no hard stop, no `cap` in the status line
+                                              (setting a number turns it back on)
   arm <cap%> "<goal>" [--warn N] [--step N]   arm the per-goal cap (warn default cap-5, a note every N=1 points)
   disarm                                      the goal landed, or the GM said continue without a cap
   status                                      this session's reading, soft cap and budget
@@ -45,6 +47,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -56,6 +59,22 @@ TOKENS = os.path.join(DIR, "tokens.json")  # {sha256 of a token: account} - hash
 PROFILE_URL = os.environ.get("USAGE_CAP_PROFILE_URL") or "https://api.anthropic.com/api/oauth/profile"
 DEFAULT_CAP = 90.0
 BACKSTOP = 5.0  # points past the soft cap where new work is refused
+
+
+def _hard_stop(soft):
+    """Where new work is refused: soft cap + BACKSTOP, or None when that would pass 100% (Eli, 2026-12-13:
+    "The hard stop should not exist when it would be above 100%") - a cap of 96-100 means run to the weekly limit."""
+    if soft is None:  # the cap is off for this account
+        return None
+    stop = soft + BACKSTOP
+    return stop if stop <= 100 else None
+
+
+def _hard_stop_text(soft):
+    if soft is None:
+        return "no wind-down, no hard stop"
+    stop = _hard_stop(soft)
+    return f"hard stop at {stop:g}%" if stop is not None else "no hard stop"
 
 # At the cap these tools start new work; refused. Read, Grep, Glob, TaskStop and the like stay open.
 DISPATCH_TOOLS = {"Agent", "Task", "Workflow"}
@@ -158,8 +177,16 @@ def _account():
 
 
 def _soft_cap(uuid):
-    c = ((_load(CAPS) or {}).get(uuid or "") or {}).get("cap")
+    """The account's soft cap; None when it is off (`cap off`: Eli, 2026-12-17), DEFAULT_CAP when never set."""
+    entry = (_load(CAPS) or {}).get(uuid or "") or {}
+    if entry.get("off"):
+        return None
+    c = entry.get("cap")
     return float(c) if isinstance(c, (int, float)) else DEFAULT_CAP
+
+
+def _fmt_cap(cap):
+    return "off" if cap is None else f"{cap:g}%"
 
 
 def _live_pct(latest):
@@ -201,14 +228,6 @@ def _fmt_pct(v):
     return "?" if v is None else f"{v:.0f}%"
 
 
-def _fmt_reset(ts):
-    """Epoch seconds -> local 'Wed 11pm' / 'Wed 11:30pm'; None if unknown."""
-    if not isinstance(ts, (int, float)):
-        return None
-    t = time.localtime(ts)
-    hour = t.tm_hour % 12 or 12
-    mins = f":{t.tm_min:02d}" if t.tm_min else ""
-    return f"{time.strftime('%a', t)} {hour}{mins}{'am' if t.tm_hour < 12 else 'pm'}"
 
 
 # ---------------------------------------------------------------- status line
@@ -230,19 +249,93 @@ def statusline(payload):
             _save(_latest_path(sid), reading)
         if acct:  # for `cap` to show both people's figures; hooks never read it
             _save(_sid_file("account", acct["uuid"]), reading)
-    reset = _fmt_reset((rl.get("seven_day") or {}).get("resets_at"))
-    parts = [f"7d {_fmt_pct(week)}" + (f" (resets {reset})" if reset else ""), f"cap {_soft_cap(acct.get('uuid')):g}%"]
+    project = _project_segment(payload)
+    # No "(resets Wed 11pm)" after the figure (Eli, 2026-12-17: "I kind of just do indeed know when that is").
+    parts = [f"7d {_fmt_pct(week)}"]
+    soft = _soft_cap(acct.get("uuid"))
+    if soft is not None:  # an account with the cap off shows no cap segment
+        parts.append(f"cap {soft:g}%")
     b = _budget(sid)
     if b:
         parts.append(f"goal cap {b['cap']:g}%")
-    ctx = (payload.get("context_window") or {}).get("used_percentage")
-    if ctx is not None:
-        parts.append(f"ctx {ctx:.0f}%")
+    # No `ctx <n>%` (Eli, 2026-12-05: "doesn't need to be there ... get rid of it to make room for the rest of this").
     pages = _pages(payload)
     if pages:
         parts.append(pages)
+    if project:
+        parts.append(project)
     line = " · ".join(parts)
-    print(f"{acct['name']} · {line}" if acct else line)
+    full = f"{acct['name']} · {line}" if acct else line
+    if project and len(full) > STATUS_WIDTH:
+        # Eli, 2026-12-05: past what he can see, drop the account, usage and cap at the front, never the project's end.
+        rest = [p for p in parts[len(parts) - 1 - (1 if pages else 0):]]
+        full = " · ".join(rest)
+    print(full)
+
+
+STATUS_WIDTH = 135  # characters Eli sees on one row (2026-12-05: his own example line, 135); past it the front parts go
+SEGMENT_TIMEOUT = 0.5  # seconds a project's status segment may take before it is skipped for that redraw
+# The most characters of a project's segment shown. 120 cut the diagram's 124-character lane segment mid-word
+# while the terminal had room for about 20 more (the GM, 2026-12-13); a segment over this is still cut.
+SEGMENT_MAX_CHARS = 145
+
+
+def _project_segment(payload):
+    """A project's own status segment (Eli, 2026-12-05: the diagram's builders and lane run as separate processes, so the
+    window could not show what runs). The nearest `scripts/statusline-segment` above the session's directory, if executable,
+    is run with no arguments from that root; its first stdout line, trimmed, is the segment. Absent, slow (past
+    SEGMENT_TIMEOUT), failing or silent: no segment. Never raises."""
+    try:
+        cwd = (payload.get("workspace") or {}).get("current_dir") or payload.get("cwd") or ""
+        if not cwd:
+            return None
+        root = cwd.split("/.git")[0]
+        while root and root != "/":
+            seg = os.path.join(root, "scripts", "statusline-segment")
+            if os.path.isfile(seg) and os.access(seg, os.X_OK):
+                cache = os.path.join(SEGMENT_CACHE_DIR, root.strip("/").replace("/", "_") or "root")
+                try:
+                    out = subprocess.run([seg], cwd=root, capture_output=True, text=True, timeout=SEGMENT_TIMEOUT)
+                    first = (out.stdout.splitlines() or [""])[0].strip()[:SEGMENT_MAX_CHARS] if out.returncode == 0 else ""
+                    why = "" if first else f"exit {out.returncode}" + (", empty" if out.returncode == 0 else "")
+                except subprocess.TimeoutExpired:
+                    first, why = "", f"timeout {SEGMENT_TIMEOUT}s"
+                if first:
+                    try:
+                        os.makedirs(SEGMENT_CACHE_DIR, exist_ok=True)
+                        with open(cache + ".tmp", "w") as f:
+                            f.write(first)
+                        os.replace(cache + ".tmp", cache)
+                    except OSError:
+                        pass
+                    return first
+                return _segment_fallback(cache, root, why)
+            root = os.path.dirname(root)
+        return None
+    except Exception:
+        return None
+
+
+SEGMENT_CACHE_DIR = os.environ.get("USAGE_CAP_SEGMENT_CACHE") or os.path.expanduser("~/.cache/usage-cap-segment")
+SEGMENT_KEEP = 60  # seconds a project's last good segment stands in for a redraw whose run failed (Eli, 2026-12-06: it flickered)
+
+
+def _segment_fallback(cache, root, why):
+    """A failed or slow redraw keeps the last good segment if it is under SEGMENT_KEEP old, so the line does not blink out
+    for a few seconds; each failure is logged (cause, root) beside the cache for diagnosing the flicker."""
+    try:
+        os.makedirs(SEGMENT_CACHE_DIR, exist_ok=True)
+        with open(os.path.join(SEGMENT_CACHE_DIR, "failures.log"), "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {why} {root}\n")
+    except OSError:
+        pass
+    try:
+        if time.time() - os.stat(cache).st_mtime <= SEGMENT_KEEP:
+            with open(cache) as f:
+                return f.read().strip() or None
+    except OSError:
+        pass
+    return None
 
 
 PAGES_QUIET = 300  # seconds without a write before a running page session reads QUIET
@@ -256,16 +349,14 @@ def _mtime(path):
         return 0.0
 
 
-def _runner_alive(log):
-    """Whether the queue's runner (`l7r-gate page-session --work ... <run log>`) is a live process. WHY (2026-11-24): the
-    machine crashed under a queue and its log, which never got its `ALL DONE`, read QUIET for as long as anyone looked - quiet
-    and dead must not look alike. Asked only once a queue has been silent a minute; USAGE_CAP_PROC stands in for /proc in
-    the self-test. An unreadable /proc counts as alive, so a failure here never calls a working queue dead."""
+def _runner_args(log):
+    """The argv of the queue's runner (`l7r-gate page-session --work <dir> ... <run log>`): a list when one is live, [] when
+    none is, None when /proc cannot be read. USAGE_CAP_PROC stands in for /proc in the self-test."""
     proc = os.environ.get("USAGE_CAP_PROC") or "/proc"
     try:
         pids = [d for d in os.listdir(proc) if d.isdigit()]
     except OSError:
-        return True
+        return None
     want = log.encode()
     for pid in pids:
         try:
@@ -274,8 +365,26 @@ def _runner_alive(log):
         except OSError:
             continue
         if b"--work" in args and want in args:
-            return True
-    return False
+            return args
+    return []
+
+
+def _runner_alive(log):
+    """Whether the queue's runner is a live process. WHY (2026-11-24): the machine crashed under a queue and its log, which
+    never got its `ALL DONE`, read QUIET for as long as anyone looked - quiet and dead must not look alike. Asked only once a
+    queue has been silent a minute. An unreadable /proc counts as alive, so a failure here never calls a working queue dead."""
+    return _runner_args(log) != []
+
+
+def _runner_work(log):
+    """The runner's --work directory, where its sessions run, or None. WHY (2026-12-07): page sessions moved to a worktree
+    (`<repo>/.worktrees/pages`), so their transcripts sit under that directory's project folder, not the repository root's;
+    read from the root's alone, a working session showed QUIET 29m (the run log's mtime was all it found)."""
+    args = _runner_args(log) or []
+    try:
+        return args[args.index(b"--work") + 1].decode()
+    except (ValueError, IndexError, UnicodeDecodeError):
+        return None
 
 
 def _pages(payload):
@@ -297,7 +406,7 @@ def _pages(payload):
             return None
         projects = os.environ.get("USAGE_CAP_PROJECTS") or os.path.expanduser("~/.claude/projects")
         tdir = os.path.join(projects, re.sub(r"[^A-Za-z0-9]", "-", root))
-        now, best = time.time(), None
+        now, live = time.time(), []
         for name in os.listdir(pdir):
             if not (name.startswith("run-") and name.endswith(".log")):
                 continue
@@ -318,31 +427,33 @@ def _pages(payload):
                     running = False
             if sid is None:
                 continue
-            last = max(_mtime(log), _mtime(os.path.join(tdir, sid + ".jsonl")))
-            sub = os.path.join(tdir, sid, "subagents")
-            if os.path.isdir(sub):
-                last = max([last] + [_mtime(os.path.join(sub, f)) for f in os.listdir(sub)])
+            tdirs = [tdir]
+            work = _runner_work(log) if running else None
+            if work:
+                tdirs.append(os.path.join(projects, re.sub(r"[^A-Za-z0-9]", "-", work)))
+            last = _mtime(log)
+            for d in tdirs:
+                last = max(last, _mtime(os.path.join(d, sid + ".jsonl")))
+                sub = os.path.join(d, sid, "subagents")
+                if os.path.isdir(sub):
+                    last = max([last] + [_mtime(os.path.join(sub, f)) for f in os.listdir(sub)])
             if now - last > PAGES_FORGET:
                 continue
-            label = brief.get(origin.get(sid, sid), brief[sid])
-            label = os.path.basename(label)[:-3] if label.endswith(".md") else os.path.basename(label)
-            if sid in origin:
-                label += " (cont.)"
-            if best is None or last > best[0]:
-                best = (last, label, nth, running, log)
-        if best is None:
+            live.append((max(0, int(now - last)), log))
+        if not live:
             return None
-        last, label, nth, running, log = best
-        idle = max(0, int(now - last))
-        if idle >= 60 and not _runner_alive(log):
-            return f"pages #{nth} {label} · DEAD {idle // 60}m (its runner is gone: start it again)"
-        if idle >= PAGES_QUIET:
-            state = f"QUIET {idle // 60}m"
-        elif running:
-            state = f"active {idle}s ago" if idle < 60 else f"active {idle // 60}m ago"
-        else:
-            state = "between sessions"
-        return f"pages #{nth} {label} · {state}"
+        # A count, not a brief (Eli, 2026-12-13: "I'd prefer it to be simpler, e.g. `2 researchers`"): each live queue is one
+        # top-level research session; its own subagents (source readers, search passes) are not counted. A dead or quiet
+        # queue still says so, the worst one's minutes.
+        n = len(live)
+        seg = f"{n} researcher" + ("" if n == 1 else "s")
+        dead = [idle for idle, log in live if idle >= 60 and not _runner_alive(log)]
+        quiet = [idle for idle, log in live if idle >= PAGES_QUIET]
+        if dead:
+            return f"{seg} · DEAD {max(dead) // 60}m (its runner is gone: start it again)"
+        if quiet:
+            return f"{seg} · QUIET {max(quiet) // 60}m"
+        return seg
     except Exception:
         return None
 
@@ -362,7 +473,7 @@ def _soft_cap_note(sid):
         return None
     acct = latest.get("account") or {}
     cap = _soft_cap(acct.get("uuid"))
-    if pct < cap:
+    if cap is None or pct < cap:
         return None
     mark = {"cap": cap, "resets_at": latest.get("seven_day_resets_at")}
     warned = _load(_sid_file("warned", sid)) or {}
@@ -377,8 +488,12 @@ def _soft_cap_note(sid):
         "branch, not main, unless the project's own rules say otherwise); write down where you stopped and what comes "
         "next (the project's task notes or issue, and your final message). Let subagents already running finish and "
         "record their results; start no new agents or new pieces of work. Then stop and tell Eli where things stand. "
-        f"At {cap + BACKSTOP:g}% new work is refused outright. Eli lifts this by raising the cap: "
-        "python3 ~/.claude/hooks/usage_cap.py cap <N>."
+        + (
+            f"At {_hard_stop(cap):g}% new work is refused outright. Eli lifts this by raising the cap: "
+            "python3 ~/.claude/hooks/usage_cap.py cap <N>."
+            if _hard_stop(cap) is not None
+            else "There is no hard stop at this cap (it would pass 100%)."
+        )
     )
 
 
@@ -445,7 +560,8 @@ def hook_pre(payload):
     soft = _soft_cap(((latest.get("account") or {}).get("uuid")))
     over_goal = b is not None and pct is not None and pct >= b["cap"]
     live = _live_pct(latest)
-    over_soft = live is not None and live >= soft + BACKSTOP
+    stop = _hard_stop(soft)
+    over_soft = live is not None and stop is not None and live >= stop
     if not (over_goal or over_soft):
         return
     tool = payload.get("tool_name") or ""
@@ -552,7 +668,7 @@ def cmd_status(_args):
     soft = _soft_cap(acct.get("uuid"))
     warned = _load(_sid_file("warned", sid)) if sid else None
     note = " (this session was told to wind down)" if warned and warned.get("cap") == soft else ""
-    print(f"soft cap {soft:g}%, hard stop at {soft + BACKSTOP:g}%{note}")
+    print(f"soft cap {_fmt_cap(soft)}, {_hard_stop_text(soft)}{note}")
     b = _budget(sid)
     print(f"armed: cap {b['cap']:g}%, goal: {b['goal']}" if b else "not armed in this session")
 
@@ -579,10 +695,16 @@ def cmd_cap(args):
     import argparse
 
     p = argparse.ArgumentParser(prog="usage_cap.py cap")
-    p.add_argument("cap", type=float, nargs="?")
+    p.add_argument("cap", nargs="?", help="a percentage, or off (no wind-down, no hard stop, nothing in the status line)")
     p.add_argument("--account", help="email or display name; default: the account this session is logged in as")
     a = p.parse_args(args)
     seen = _accounts()
+    off = a.cap is not None and a.cap.lower() in ("off", "none", "unset")
+    if a.cap is not None and not off:
+        try:
+            a.cap = float(a.cap.rstrip("%"))
+        except ValueError:
+            sys.exit(f"usage_cap: cap must be a number in (0, 100] or off, not {a.cap!r}")
     if a.cap is None:
         if not seen:
             print(f"no account seen yet; every account's soft cap is the default {DEFAULT_CAP:g}%")
@@ -590,10 +712,10 @@ def cmd_cap(args):
             r = info["reading"]
             when = time.strftime(" at %a %H:%M", time.localtime(r["at"])) if r.get("at") else ""
             cap = _soft_cap(uuid)
-            print(f"{info['name']} <{info['email']}>: soft cap {cap:g}% (hard stop {cap + BACKSTOP:g}%), "
+            print(f"{info['name']} <{info['email']}>: soft cap {_fmt_cap(cap)} ({_hard_stop_text(cap)}), "
                   f"7-day {_fmt_pct(_live_pct(r))}{when}")
         return
-    if not 0 < a.cap <= 100:
+    if not off and not 0 < a.cap <= 100:
         sys.exit("usage_cap: cap must be in (0, 100]")
     if a.account:
         want = a.account.lower()
@@ -608,9 +730,12 @@ def cmd_cap(args):
             sys.exit("usage_cap: cannot tell which account this is (no login token or profile); use --account")
         uuid, info = acct["uuid"], acct
     caps = _load(CAPS) or {}
-    caps[uuid] = {"cap": a.cap, "email": info["email"], "name": info["name"], "set_at": time.time()}
+    entry = {"email": info["email"], "name": info["name"], "set_at": time.time()}
+    entry.update({"off": True} if off else {"cap": a.cap})
+    caps[uuid] = entry
     _save(CAPS, caps)
-    print(f"{info['name']} <{info['email']}>: soft cap {a.cap:g}%, hard stop at {a.cap + BACKSTOP:g}%")
+    cap = None if off else a.cap
+    print(f"{info['name']} <{info['email']}>: soft cap {_fmt_cap(cap)}, {_hard_stop_text(cap)}")
 
 
 def main(argv):

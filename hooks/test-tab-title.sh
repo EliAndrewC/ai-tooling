@@ -112,5 +112,15 @@ classify() {  # classify <background_tasks json> -> the icon the real hook title
 [ "$(classify "[$(lw w1 "$LANE"),$(lw w2 "cargo build")]")" = ⏳ ] && ok "other work beside lane-wait keeps the hourglass" || no "other work beside lane-wait keeps the hourglass"
 [ "$(classify "[$(lw w1 "bash lane-wait.sh")]")" = ⏳ ] && ok "a script named lane-wait.sh still counts" || no "a script named lane-wait.sh still counts"
 [ "$(TAB_TITLE_IGNORE_BG= classify "[$(lw w1 "$LANE")]")" = ⏳ ] && ok "an empty TAB_TITLE_IGNORE_BG counts every shell" || no "an empty TAB_TITLE_IGNORE_BG counts every shell"
+# A headless `claude -p` (entrypoint sdk-cli) started from a tab inherits its terminal: it never titles it (2026-12-05,
+# the lane runner's tier-cycle wrote "coordinator-fa" over the coordinator's tab).
+printf '{"pid":%s,"sessionId":"sdk","name":"coordinator-fa","entrypoint":"sdk-cli"}' "$SESS" > "$T/sessions/sdk-$SESS.json"
+before=$(titles)
+printf '{"session_id":"sdk","hook_event_name":"Stop","scratchpad_dir":"%s","background_tasks":[],"session_crons":[]}' \
+  "$T/proj/scratchpad" | bash "$HOOK" stop
+printf '{"session_id":"sdk"}' | bash "$HOOK" busy
+sleep 0.3
+if ! grep -aq 'coordinator-fa' "$T/pty" && [ "$(titles)" = "$before" ]; then ok "a headless sdk-cli session never titles the tab"; else no "a headless sdk-cli session never titles the tab" "($(grep -ao '[^;]*coordinator-fa' "$T/pty"))"; fi
+rm -f "$T/sessions/sdk-$SESS.json"
 echo "passed $PASS, failed $FAIL"
 [ "$FAIL" -eq 0 ]
