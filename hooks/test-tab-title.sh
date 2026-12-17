@@ -11,7 +11,7 @@ HOOK="$HERE/tab-title.sh"
 T=$(mktemp -d)
 PIDS=()
 trap 'kill -- "${PIDS[@]}" 2>/dev/null; rm -rf "$T"' EXIT
-export TMPDIR="$T" TAB_TITLE_STALL_SECS=2 TAB_TITLE_STALL_CHECK_SECS=1 TAB_TITLE_SESSIONS_DIR="$T/sessions"
+export TMPDIR="$T" TAB_TITLE_STALL_SECS=2 TAB_TITLE_STALL_CHECK_SECS=1 TAB_TITLE_SESSIONS_DIR="$T/sessions" TAB_TITLE_CONFIG="$T/no-config.json"
 RUN="$T/tab-title-$(id -u)"
 mkdir -p "$RUN" "$T/proj/scratchpad" "$T/proj/tasks" "$T/sessions"
 PASS=0; FAIL=0
@@ -94,7 +94,7 @@ out=$(stop 2>&1)
 sleep 0.3
 [ "$(titles)" = "⏳ E2E " ] && ok "Stop with a background shell shows the hourglass" || no "Stop with a background shell shows the hourglass" "($(titles))"
 read -r W V < "$RUN/$SESS.watch"; PIDS+=("$W")
-if ! kill -0 "$OLD" 2>/dev/null && [ "$V" = 3 ] && kill -0 "$W" 2>/dev/null; then ok "an old-version watcher is replaced"; else no "an old-version watcher is replaced" "(watch file: $W $V)"; fi
+if ! kill -0 "$OLD" 2>/dev/null && [ "$V" = 4 ] && kill -0 "$W" 2>/dev/null; then ok "an old-version watcher is replaced"; else no "an old-version watcher is replaced" "(watch file: $W $V)"; fi
 sleep 5
 [ "$(titles)" = "⏳ E2E ✳ E2E " ] && ok "the hook's watcher turns it to IDLE once stalled" || no "the hook's watcher turns it to IDLE once stalled" "($(titles))"
 stop; sleep 0.3
@@ -111,6 +111,15 @@ classify() {  # classify <background_tasks json> -> the icon the real hook title
 [ "$(classify "[$(lw w1 "scripts/gates/l7r-gate.sh lane wait")]")" = ✳ ] && ok "l7r-gate lane wait alone is IDLE" || no "l7r-gate lane wait alone is IDLE"
 [ "$(classify "[$(lw w1 "$LANE"),$(lw w2 "cargo build")]")" = ⏳ ] && ok "other work beside lane-wait keeps the hourglass" || no "other work beside lane-wait keeps the hourglass"
 [ "$(classify "[$(lw w1 "bash lane-wait.sh")]")" = ⏳ ] && ok "a script named lane-wait.sh still counts" || no "a script named lane-wait.sh still counts"
+# The ignore list in tab-title.json (2026-12-17), re-read each time; no file or a malformed one = the default
+cat > "$T/ignore.json" <<'JSON'
+{"ignore_background_shells": [{"pattern": "(^|[^[:alnum:]_-])alert-wait([^[:alnum:]_.-]|$)", "why": "test"}]}
+JSON
+echo '{not json' > "$T/bad.json"
+[ "$(TAB_TITLE_CONFIG="$T/ignore.json" classify "[$(lw w1 "alert-wait")]")" = ✳ ] && ok "a shell on the config list alone is IDLE" || no "a shell on the config list alone is IDLE"
+[ "$(TAB_TITLE_CONFIG="$T/ignore.json" classify "[$(lw w1 "$LANE")]")" = ⏳ ] && ok "the config list replaces the default (lane-wait not on it counts)" || no "the config list replaces the default (lane-wait not on it counts)"
+[ "$(TAB_TITLE_CONFIG="$T/ignore.json" classify "[$(lw w1 "bash alert-wait.sh")]")" = ⏳ ] && ok "a near-miss name on the list still counts" || no "a near-miss name on the list still counts"
+[ "$(TAB_TITLE_CONFIG="$T/bad.json" classify "[$(lw w1 "$LANE")]")" = ✳ ] && ok "a malformed config falls back to the default" || no "a malformed config falls back to the default"
 [ "$(TAB_TITLE_IGNORE_BG= classify "[$(lw w1 "$LANE")]")" = ⏳ ] && ok "an empty TAB_TITLE_IGNORE_BG counts every shell" || no "an empty TAB_TITLE_IGNORE_BG counts every shell"
 # A headless `claude -p` (entrypoint sdk-cli) started from a tab inherits its terminal: it never titles it (2026-12-05,
 # the lane runner's tier-cycle wrote "coordinator-fa" over the coordinator's tab).
