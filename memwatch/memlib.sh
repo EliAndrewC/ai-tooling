@@ -20,3 +20,26 @@ inuse() {
     END { v = cur - drop + mapped; if (v < 0) v = 0; if (v > cur) v = cur; printf "%.0f\n", v }  # not %d: mawk caps it at 2^31
   ' "$1/memory.stat" 2>/dev/null || echo "$cur"
 }
+
+# loop_images <path>: the filesystem images loop-mounted from files on <path>'s filesystem (2026-12-17: ~/l7r/diagram
+# lives in a 300 GB image file on the laptop disk). One line each, tab-separated, sizes in MB:
+#   <mountpoint> <backing file> <MB the file takes on <path>'s disk> <image size> <image used> <image free>
+# cmem and cdisk-scan count each image as its own disk and take the file out of the laptop disk's figures, so the
+# laptop disk shows only what else is on it. CMEM_SYS_BLOCK stands in for /sys/block in tests.
+loop_images() {
+  local dev want sys="${CMEM_SYS_BLOCK:-/sys/block}" d back mnt alloc
+  want=$(stat -c %d -- "$1" 2>/dev/null) || return 0
+  for d in "$sys"/loop*; do
+    [ -r "$d/loop/backing_file" ] || continue
+    back=$(cat "$d/loop/backing_file" 2>/dev/null) || continue
+    [ "$(cat "$d/ro" 2>/dev/null)" = 1 ] && continue  # snaps: read-only squashfs packages, ordinary files on the disk
+    case "$back" in *"(deleted)") continue ;; esac
+    [ "$(stat -c %d -- "$back" 2>/dev/null)" = "$want" ] || continue
+    dev=/dev/${d##*/}
+    mnt=$(findmnt -n -o TARGET --source "$dev" 2>/dev/null | head -1)
+    [ -n "$mnt" ] || continue
+    alloc=$(( $(stat -c '%b * %B' -- "$back") / 1048576 ))
+    printf '%s\t%s\t%s\t%s\n' "$mnt" "$back" "$alloc" \
+      "$(df --block-size=1M --output=size,used,avail "$mnt" | tail -1 | awk '{print $1 "\t" $2 "\t" $3}')"
+  done
+}

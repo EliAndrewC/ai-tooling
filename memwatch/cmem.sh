@@ -135,9 +135,17 @@ printf "    %-19s %6s %6s   (if this climbs, the laptop feels slow)\n" "desktop 
 STORAGE="${CDISK_STORAGE:-$HOME/.local/share/containers/storage}"
 HIST="${CDISK_HISTORY:-$HOME/.cache/cmem/disk-history.tsv}"
 read -r d_size d_used d_avail < <(df --block-size=1M --output=size,used,avail "$STORAGE" | tail -1)
+# Loop-mounted image files (2026-12-17: ~/l7r/diagram's 300 GB image) are disks of their own: shown below, and taken out of
+# the laptop disk's size and use so its figures say what everything else takes.
+imgs=$(loop_images "$STORAGE")
+img_mb=0
+while IFS=$'\t' read -r mnt _ alloc _; do [ -n "$mnt" ] && img_mb=$(( img_mb + alloc )); done <<< "$imgs"
+d_whole=$d_size; d_size=$(( d_size - img_mb )); d_used=$(( d_used - img_mb ))
 echo
-awk -v s="$d_size" -v u="$d_used" -v a="$d_avail" 'BEGIN{
-  printf "Disk (%.0f GB)\n  %-31s %5.1f GB used, %.1f GB free (%.0f%% free)\n", s/1024, "laptop", u/1024, a/1024, 100*a/(u+a) }'
+awk -v s="$d_size" -v w="$d_whole" -v u="$d_used" -v a="$d_avail" -v i="$img_mb" 'BEGIN{
+  if (i > 0) printf "Laptop disk (%.0f GB, less %.0f GB of disk images counted on their own below)\n", w/1024, i/1024
+  else printf "Laptop disk (%.0f GB)\n", w/1024
+  printf "  %-31s %5.1f GB used, %.1f GB free (%.0f%% free)\n", "laptop", u/1024, a/1024, 100*a/(u+a) }'
 if [ ! -s "$HIST" ]; then
   echo "  (no per-container figures yet: the cdisk-scan timer writes them hourly."
   echo "   Run one now: systemctl --user start cdisk-scan; not installed? see ~/ai-tooling/memwatch/CLAUDE.md)"
@@ -152,7 +160,7 @@ else
     function rest(t,   i, x, sum) {  # what is left of df once every item of scan t is taken off
       if (!((t, "_used") in v)) return ""
       for (i = 1; i <= n; i++) if (((L, "checkout:" order[i]) in v) && ((t, order[i]) in v) && total(t, order[i]) == "") return ""
-      for (i = 1; i <= NR; i++) if (ts[i] == t && nm[i] != "_used") sum += mb[i]
+      for (i = 1; i <= NR; i++) if (ts[i] == t && nm[i] != "_used" && nm[i] !~ /^image:/) sum += mb[i]
       return v[t, "_used"] - sum
     }
     function diff(t, a, b) { return (t && b != "") ? sprintf("%+8.1f", (a - b) / 1024) : sprintf("%8s", "-") }
@@ -165,7 +173,7 @@ else
         if (ts[i] <= L - 3300 && ts[i] > h) h = ts[i]
         if (ts[i] <= L - 85000 && ts[i] > d) d = ts[i]
       }
-      for (i = 1; i <= NR; i++) if (ts[i] == L && nm[i] !~ /^_|^checkout:/) order[++n] = nm[i]
+      for (i = 1; i <= NR; i++) if (ts[i] == L && nm[i] !~ /^_|^checkout:|^image:/) order[++n] = nm[i]
       # Split what df said at the scan, not now: else everything written since lands in "everything else".
       printf "  %-31s %+5.1f GB\n", "since the scan " int((now - L) / 60) " min ago", (used - v[L, "_used"]) / 1024
       printf "  %-20s %9s %9s %9s %8s %8s\n", "at the scan, in GB", "inside", "checkout", "total", "1 h", "1 day"
@@ -182,5 +190,21 @@ else
   ' "$HIST"
 fi
 if (( d_avail * 10 < d_size )); then
-  echo "  NOTE: under 10% of the disk is free. What to clean, biggest first: ~/this-laptop/docs/disk/CLAUDE.md"
+  echo "  NOTE: under 10% of the laptop disk is free. What to clean, biggest first: ~/this-laptop/docs/disk/CLAUDE.md"
 fi
+# Each image: its own size, use and free, and its change since the scans ~1 h / ~1 day ago.
+while IFS=$'\t' read -r mnt back _ isize iused iavail; do
+  [ -n "$mnt" ] || continue
+  echo
+  awk -F'\t' -v m="$mnt" -v b="${back/#$HOME/\~}" -v s="$isize" -v u="$iused" -v a="$iavail" -v now="$(date +%s)" '
+    $2 == "image:" m { t[++n] = $1; v[$1] = $3; if ($1 > L) L = $1 }
+    function diff(x) { return x ? sprintf("%+.1f GB", (u - v[x]) / 1024) : "-" }
+    END {
+      for (i = 1; i <= n; i++) { if (t[i] <= now - 3300 && t[i] > h) h = t[i]; if (t[i] <= now - 85000 && t[i] > d) d = t[i] }
+      mm = m; sub("^" ENVIRON["HOME"], "~", mm)
+      printf "Disk image %s (%.0f GB, file %s)\n", mm, s / 1024, b
+      printf "  %-31s %5.1f GB used, %.1f GB free (%.0f%% free)\n", "in use", u / 1024, a / 1024, 100 * a / (u + a)
+      printf "  %-31s %s in 1 h, %s in 1 day\n", "change", diff(h), diff(d)
+      if (a * 10 < s) print "  NOTE: under 10% of this image is free. It can grow while mounted: ~/this-laptop/docs/memory/diagram-fs-plan.md"
+    }' "$( [ -f "$HIST" ] && echo "$HIST" || echo /dev/null )"
+done <<< "$imgs"

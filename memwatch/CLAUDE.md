@@ -44,12 +44,22 @@ The split comes from what `df` said at the scan, with growth since on its own li
 by GBs an hour and that drift would otherwise land in "everything else". Deltas show `-` until a reference scan has the
 same parts. Under 10% free
 it prints a NOTE. Per-container sizes come from `cdisk-scan.sh`'s cache, `~/.cache/cmem/disk-history.tsv`
-(`<epoch> TAB <name> TAB <MB>`, 8 days kept; `checkout:<container>`, `_images`, `_used`), because a live `du` of a 200 GB layer
+(`<epoch> TAB <name> TAB <MB>`, 8 days kept; `checkout:<container>`, `_images`, `_used`, `image:<mountpoint>`), because a live `du` of a 200 GB layer
 takes 2-4 min. The figures for a container you just stopped linger until the next scan.
 
 The checkout is the bind mount whose destination is the container's working directory. `du` exiting 1 is normal (files
 vanish under it during a build) and its totals are used; before 2026-12-16 that failed the whole scan, about 1 in 12.
 Podman's `--format` turns tabs into spaces: keep `|` as the separator.
+
+**Disk images are disks of their own (2026-12-17).** `~/l7r/diagram` is a 300 GB ext4 image file
+(`~/.local/share/diagram.img`) loop-mounted on the laptop disk (this-laptop `docs/memory/diagram-fs-plan.md`). `loop_images`
+in `memlib.sh` finds every writable loop device whose backing file is on the storage filesystem and is mounted (snaps are
+read-only and skipped). `cmem` takes those files out of the laptop disk's size and use ("Laptop disk (461 GB, less 300 GB of
+disk images…)"), and prints each image as its own block: used, free, % free, and its change over ~1 h / ~1 day.
+`cdisk-scan` matches it: a checkout on another filesystem is not listed (it's on the image, not the laptop disk), `_used` is
+`df` less the image files, and each image's use is stored as `image:<mountpoint>`. Don't fold the image back into the laptop
+figures: its fixed 300 GB says nothing about what fills the disk, and it pushed "everything else" to 337 GB. The history was
+reset on 2026-12-17 because the older scans counted the checkout on the laptop disk.
 
 The scan must never be what slows the laptop (its freezes are disk stalls). So: hourly; idle I/O class +
 nice 19 + `IOWeight=10`/`CPUWeight=10` like `claude.slice` (idle class only works because the NVMe scheduler

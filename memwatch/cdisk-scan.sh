@@ -21,12 +21,14 @@
 #
 # Output: one line per scan per item appended to $CDISK_HISTORY (default ~/.cache/cmem/disk-history.tsv):
 #   <epoch> TAB <name> TAB <MB>
-# names: each container (without "claude-"), "checkout:<container>", "_images" (all other overlay dirs), "_used" (df used on
-# the storage filesystem at scan time). Lines older than 8 days are dropped.
+# names: each container (without "claude-"), "checkout:<container>" (only a checkout on the laptop disk), "_images" (all
+# other overlay dirs), "_used" (df used on the storage filesystem at scan time, less loop-mounted image files), and
+# "image:<mountpoint>" (each such image's own df used). Lines older than 8 days are dropped.
 set -u
 HIST="${CDISK_HISTORY:-$HOME/.cache/cmem/disk-history.tsv}"
 STORAGE="${CDISK_STORAGE:-$HOME/.local/share/containers/storage}"
 mkdir -p "$(dirname "$HIST")"
+. "$(dirname "$(readlink -f "$0")")/memlib.sh"  # loop_images
 exec 9>"$HIST.lock"
 flock -n 9 || { echo "cdisk-scan: another scan is running"; exit 0; }
 
@@ -36,7 +38,10 @@ while IFS='|' read -r name upper checkout; do
   [ -n "$upper" ] || continue
   id=${upper%/diff}; id=${id##*/}
   LAYER[$id]=${name#claude-}
-  [ -n "$checkout" ] && [ -d "$checkout" ] && CHECKOUT[$checkout]=${name#claude-}
+  # A checkout on its own filesystem (a loop-mounted image, like ~/l7r/diagram since 2026-12-17) is not on the laptop
+  # disk: the image is counted as a disk of its own (image:<mountpoint> below), so the checkout is left out here.
+  [ -n "$checkout" ] && [ -d "$checkout" ] && [ "$(stat -c %d -- "$checkout")" = "$(stat -c %d -- "$STORAGE")" ] &&
+    CHECKOUT[$checkout]=${name#claude-}
 done < <(for c in $(podman ps -aq 2>/dev/null); do
   podman inspect --format '{{.Name}}|{{.GraphDriver.Data.UpperDir}}|{{$w := .Config.WorkingDir}}{{range .Mounts}}{{if eq .Destination $w}}{{.Source}}{{end}}{{end}}' "$c" 2>/dev/null
 done)
@@ -84,6 +89,13 @@ done
 wait "$scan" || { echo "cdisk-scan: du failed under podman unshare" >&2; rm -f "$out"; exit 1; }
 sizes=$(cat "$out"); rm -f "$out"
 used=$(df --block-size=1M --output=used "$STORAGE" | tail -1 | tr -d ' ')
+# The laptop disk's "used" leaves out loop-mounted image files (their fixed size says nothing about what fills the disk);
+# each image's own use is recorded as image:<mountpoint>.
+imgs=$(loop_images "$STORAGE")
+while IFS=$'\t' read -r mnt _ alloc _ iused _; do
+  [ -n "$mnt" ] || continue
+  used=$(( used - alloc ))
+done <<< "$imgs"
 
 tmp=$(mktemp "$HIST.XXXXXX")
 cutoff=$(( now - 8 * 86400 ))
@@ -105,5 +117,8 @@ while read -r mb path; do
 done <<< "$sizes"
 [ -n "$total" ] || { echo "cdisk-scan: du printed no overlay total; keeping the last figures" >&2; rm -f "$tmp"; exit 1; }
 printf '%s\t_images\t%s\n%s\t_used\t%s\n' "$now" "$images" "$now" "$used" >> "$tmp"
+while IFS=$'\t' read -r mnt _ _ _ iused _; do
+  [ -n "$mnt" ] && printf '%s\timage:%s\t%s\n' "$now" "$mnt" "$iused" >> "$tmp"
+done <<< "$imgs"
 mv "$tmp" "$HIST"
 echo "cdisk-scan: overlay ${total} MB (containers' layers + ${images} MB images), checkouts ${repos} MB, df used ${used} MB; took $((SECONDS - start)) s"
