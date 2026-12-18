@@ -1,0 +1,11 @@
+[Unit]
+Description=call-watch: lower the Claude containers' memory cap while Eli is on a call (host-priority)
+After=pulseaudio.service
+
+[Service]
+ExecStart=%h/ai-tooling/memwatch/call-watch.sh
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

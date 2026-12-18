@@ -9,6 +9,8 @@
 #   host-priority 7G 2h            any cap and time  (time: 90m, 2h, 1h30m, or a plain number of minutes)
 #   host-priority status           what's in effect, and until when
 #   host-priority off              back to normal now (the timer does this at the end by itself)
+#   host-priority 8G 6h call       what call-watch.sh runs when a call starts; it ends that mode (off call-ended)
+#                                  when the call does, and leaves a mode Eli started by hand alone
 #
 # The end is a real user timer (host-priority-revert.timer, Persistent=true), so a reboot mid-meeting still puts the
 # cap back at the next login. launch-container.sh reads the state file and keeps the lowered cap while it's active.
@@ -24,7 +26,8 @@ MW_DIR="${MEMWATCH_DIR:-$HOME/.claude/memwatch}"
 UNIT_DIR="${HOST_PRIORITY_UNIT_DIR:-$HOME/.config/systemd/user}"
 TIMER="${HOST_PRIORITY_TIMER:-host-priority-revert}"
 declare -A PRESETS=( [rpg]="8G 180" [meeting]="8G 90" )
-declare -A WHY=( [rpg]="an RPG session on Discord with a screen share" [meeting]="a video meeting" )
+declare -A WHY=( [rpg]="an RPG session on Discord with a screen share" [meeting]="a video meeting"
+                 [call]="a call (call-watch saw Zoom or Chrome using the microphone)" )
 
 die() { echo "host-priority: $*" >&2; exit 2; }
 minutes() {  # 90m, 2h, 1h30m, 90 -> minutes
@@ -74,7 +77,8 @@ off() {  # [auto]
   # the next `on` overwrites the files. A manual off removes them.
   systemctl --user disable --now "$TIMER.timer" >/dev/null 2>&1 || true
   [ "${1:-}" = auto ] || { rm -f "$UNIT_DIR/$TIMER.timer" "$UNIT_DIR/$TIMER.service"; systemctl --user daemon-reload; }
-  local how="Eli turned it off early"; [ "${1:-}" = auto ] && how="its time was up"
+  local how="Eli turned it off early"
+  case "${1:-}" in auto) how="its time was up" ;; call-ended) how="the call ended (call-watch)" ;; esac
   notify_sessions "Not a memory problem: host-priority (${label:-?} mode) ended at $(date +%H:%M) because $how. The Claude containers' shared memory cap is back to $NORMAL (it was ${c:-?} during the mode). Memory-heavy work can go back to its usual size."
   desktop "Containers back to $NORMAL" "${label:-host-priority} mode ended"
   echo "normal again: containers' shared cap $NORMAL"
@@ -111,7 +115,7 @@ on() {  # cap minutes label
 case "${1:-status}" in
   status) status ;;
   off) off "${2:-}" ;;
-  -h|--help|help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help|help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
   *)
     if [ -n "${PRESETS[$1]:-}" ]; then
       read -r cap min <<< "${PRESETS[$1]}"; [ -n "${2:-}" ] && min=$(minutes "$2"); on "$cap" "$min" "$1"

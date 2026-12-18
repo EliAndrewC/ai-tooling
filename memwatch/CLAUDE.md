@@ -38,6 +38,21 @@ slice: `HOST_PRIORITY_SLICE=hp-test.slice HOST_PRIORITY_STATE=<dir> MEMWATCH_DIR
 HOST_PRIORITY_TIMER=hp-test-revert HOST_PRIORITY_QUIET=1` after `systemctl --user start hp-test.slice`, then `rpg 1` and
 wait a minute: `status` says normal, `events/` has the start and end notices.
 
+## `call-watch`: the call mode by itself (2026-12-18)
+
+The backup for when Eli forgets `host-priority`: user service `call-watch` (`call-watch.service` here; install `cp
+memwatch/call-watch.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now
+call-watch`). Every 15 s it lists PulseAudio source-outputs and counts one as a call only if its
+`application.process.binary` is on the allowlist (`zoom`, `ZoomWebviewHost`, Chrome/Chromium, Discord: the native Zoom
+app, and Discord/Meet/Zoom in Chrome). Dictation (`parecord`/`pacat`, nerd-dictation) and Claude Code's voice never
+count: allowlist, not denylist. A stream present 2 polls in a row (~30 s) starts `host-priority 8G 6h call` if no mode is
+on; 8 polls without one (~2 min) ends it (`off call-ended`), only if the mode is still `call`. A manual mode (rpg, meeting,
+custom) is never ended by it; if one runs out mid-call, call mode follows. `host-priority off` during a call holds it off
+until that call is over. `call-watch --once` prints what it sees now. Log: `journalctl --user -u call-watch`.
+Not yet confirmed on a real call: whether Discord in Chrome keeps the mic stream while self-muted (check with `--once`).
+Test without the real slice: a copy of `pacat` named `chrome` (`chrome --record /dev/null`) is a fake call; run it with
+`host-priority`'s test variables (section above) and `CALL_WATCH_POLL=1 CALL_WATCH_END_POLLS=3`.
+
 ## `cmem` pie charts (2026-12-18)
 
 Memory (containers + caches + unused = cap), CPU (containers + everything else + idle) and disk (containers, images,
