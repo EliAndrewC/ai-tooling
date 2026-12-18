@@ -216,6 +216,13 @@ SLICE="${CONTAINER_SLICE-claude-containers.slice}"
 SLICE_HIGH="${CONTAINER_SLICE_HIGH:-10G}"
 SLICE_MAX="${CONTAINER_SLICE_MAX:-10G}"
 SLICE_SWAP_MAX="${CONTAINER_SLICE_SWAP_MAX:-0}"
+# host-priority (memwatch/host-priority.sh): while Eli has the desktop in a meeting/RPG mode, keep its lower cap
+# instead of putting 10G back; the mode's own timer restores the normal cap when it ends.
+if { read -r hp_until hp_cap hp_label; } 2>/dev/null < "$HOME/.local/state/host-priority/state" \
+    && [ "${hp_until:-0}" -gt "$(date +%s)" ] 2>/dev/null; then
+  echo ">> host-priority: $hp_label mode until $(date -d "@$hp_until" +%H:%M); keeping the shared cap at $hp_cap"
+  SLICE_HIGH=$hp_cap; SLICE_MAX=$hp_cap
+fi
 # 2026-10-02: the desktop also gets priority over the containers for disk and CPU. These are weights,
 # not limits, so the containers still get everything the desktop isn't using. That day the diagram
 # container thrashed at the cap, and the desktop waited 18 min behind its disk reads (hard reset).

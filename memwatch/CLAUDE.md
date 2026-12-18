@@ -8,7 +8,7 @@ The dev containers (started by `launch-container`, `host-scripts/launch-containe
 limit, the user-level `claude-containers.slice` (see the launcher's header for its numbers). These tools
 watch that slice. Files: `memwatch-events.sh` (producer, user service `memwatch`, unit `memwatch.service`
 here), `memlib.sh` (the shared "memory in use" measure), `memguard.py` (the kill), `cmem.sh` (on PATH as
-`cmem`; its pies are `pie.py`), `cdisk-scan.sh` (per-container disk sizes for `cmem`, user timer `cdisk-scan.timer`), and the consumer hook `hooks/memwatch-hook.sh` (installed by `hooks/install.sh`).
+`cmem`; its pies are `pie.py`), `host-priority.sh` (a lower cap for a meeting, then back), `cdisk-scan.sh` (per-container disk sizes for `cmem`, user timer `cdisk-scan.timer`), and the consumer hook `hooks/memwatch-hook.sh` (installed by `hooks/install.sh`).
 
 Install: `cp memwatch/memwatch.service ~/.config/systemd/user/ && systemctl --user daemon-reload &&
 systemctl --user enable --now memwatch`; for cmem's disk figures `cp memwatch/cdisk-scan.{service,timer}
@@ -23,6 +23,20 @@ the memwatch warning), plus the laptop's `MemAvailable` (free + droppable file c
 Below that it prints CPU and disk (next sections).
 htop can't show this split: it only shows the whole laptop. If the laptop has less available than
 the containers have left, the laptop's RAM is the real limit, and `cmem` says so.
+
+## `host-priority`: a lower cap for a while (2026-12-18)
+
+`host-priority.sh` (on PATH as `host-priority`): `rpg` (8G, 3 h), `meeting` (8G, 90 min), `CAP TIME` (`7G 2h`), `status`,
+`off`; a preset takes another time too (`rpg 4h`). It sets the containers' slice `MemoryHigh`=`MemoryMax`=CAP, writes
+`~/.local/state/host-priority/state` (`<until epoch> <cap> <label>`), and an enabled user timer
+`host-priority-revert.timer` (`OnCalendar`=end, `Persistent=true`, so a reboot still reverts at the next login) runs
+`off auto`. Start and end each post a broadcast memwatch event (every session, 60 min; flock on `.host-priority.lock`
+because memguard writes events too) and a desktop notification. `launch-container.sh` keeps the lower cap while the state
+is active. Only lowers (4G floor; not above the normal `CONTAINER_SLICE_MAX`, 10G). Lowering below what the containers hold
+drops their caches first; if their processes need more, memguard or the kernel kills one. Test without touching the real
+slice: `HOST_PRIORITY_SLICE=hp-test.slice HOST_PRIORITY_STATE=<dir> MEMWATCH_DIR=<dir with events/ and latest>
+HOST_PRIORITY_TIMER=hp-test-revert HOST_PRIORITY_QUIET=1` after `systemctl --user start hp-test.slice`, then `rpg 1` and
+wait a minute: `status` says normal, `events/` has the start and end notices.
 
 ## `cmem` pie charts (2026-12-18)
 
