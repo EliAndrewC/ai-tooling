@@ -12,18 +12,27 @@
 #   cmem                   one snapshot
 #   cmem --watch [SECS]    refresh every SECS s (default 10; -w works too), Ctrl-C to stop.
 #                          The terminal's title is "cmem" meanwhile and goes back afterwards.
+#   cmem --no-pie ...      without the pie charts (also NO_COLOR=1, or when output isn't a terminal)
+# Pie charts: memory, CPU and disk each get one at the left of their rows (pie.py); a ● on a row is its slice.
 set -u
+[ "${1:-}" = "--no-pie" ] && { export CMEM_NO_PIE=1; shift; }
 if [ "${1:-}" = "-w" ] || [ "${1:-}" = "--watch" ]; then
   secs=${2:-10}
   [[ "$secs" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "cmem: --watch takes seconds, e.g. cmem --watch 5" >&2; exit 2; }
+  # Our own loop, not watch(1): Ubuntu 22.04's watch (procps 3.3.17) can't pass the pies' 24-bit color.
+  # Each frame is drawn over the last one, then the rest of the screen is cleared, so it doesn't flicker.
   if [ -t 1 ]; then
-    # Push the current title on the terminal's title stack (XTPUSHTITLE), set ours, pop it on exit.
-    printf '\e[22;0t\e]0;cmem\a'
-    trap 'printf "\e[23;0t"' EXIT
-    trap 'exit 130' INT TERM  # no exec: the shell must outlive watch to restore the title
+    # Push the current title on the terminal's title stack (XTPUSHTITLE), set ours; switch to the alternate
+    # screen (as watch did) with the cursor hidden. All undone on exit.
+    printf '\e[22;0t\e]0;cmem\a'; tput smcup; tput civis
+    trap 'tput cnorm; tput rmcup; printf "\e[23;0t"' EXIT
+    trap 'exit 130' INT TERM
   fi
-  watch -n "$secs" -t "$0"
-  exit
+  while :; do
+    frame=$(COLUMNS=$(tput cols 2>/dev/null || echo 80) CMEM_TTY=1 "$0" 2>&1)
+    printf '\e[H%s\e[K\e[J' "${frame//$'\n'/$'\e[K\n'}"
+    sleep "$secs"
+  done
 fi
 
 U=$(id -u)
@@ -68,29 +77,52 @@ declare -A NAME
 while read -r id name; do NAME[$id]=${name#claude-}; done \
   < <(podman ps --no-trunc --format '{{.ID}} {{.Names}}' 2>/dev/null)
 
+# Pie charts (pie.py): each section's rows carry @@N markers that become colored swatches, the pie beside them.
+# Off (markers become spaces) when stdout isn't a terminal (--watch sets CMEM_TTY), with NO_COLOR, or --no-pie.
+PIE="$(dirname "$(readlink -f "$0")")/pie.py"
+pie() { if { [ -t 1 ] || [ -n "${CMEM_TTY:-}" ]; } && [ -z "${CMEM_NO_PIE:-}" ]; then python3 "$PIE" "$@"; else NO_COLOR=1 python3 "$PIE"; fi; }
+# Each container keeps one palette slot (1-5, by name) in every pie; 6 = container images, 7 = everything else.
+declare -A SLOT
+slot_n=0
+for n in $( { printf '%s\n' "${NAME[@]}"; [ -s "${CDISK_HISTORY:-$HOME/.cache/cmem/disk-history.tsv}" ] &&
+    awk -F'\t' '{ if ($1 > L) { L = $1; delete k } if ($1 == L && $2 !~ /^_|^checkout:|^image:/) k[$2] } END { for (x in k) print x }' \
+    "${CDISK_HISTORY:-$HOME/.cache/cmem/disk-history.tsv}"; } | sort -u); do
+  slot_n=$((slot_n + 1)); SLOT[$n]=$(( slot_n <= 5 ? slot_n : 0 ))  # 0: past the palette, drawn gray
+done
+SLOTS_CSV=$(for n in "${!SLOT[@]}"; do printf '%s=%s,' "$n" "${SLOT[$n]}"; done)
+
 cache=$(( raw - used ))
+[ -n "$cap" ] && left=$(( cap - used ))
+t() { echo $(( ($1 * 10 + 536870912) / 1073741824 )); }  # bytes -> tenths of a GB
+# Built as text in this shell (a { } | pipe would lose pie_args to a subshell), then drawn with its pie.
+txt=""; pie_args=()
+add() { local l; printf -v l "$@"; txt+=$l; }
 if [ -n "$cap" ]; then
-  echo "Claude containers: $(gb "$cap" | tr -d ' ') GB cap, $(claudes "$SLICE" | sed "s/sessions/Claude sessions/")"
+  add "Claude containers: %s GB cap, %s\n" "$(gb "$cap" | tr -d ' ')" "$(claudes "$SLICE" | sed "s/sessions/Claude sessions/")"
 else
-  echo "Claude containers: no cap set, $(claudes "$SLICE" | sed "s/sessions/Claude sessions/")"
+  add "Claude containers: no cap set, %s\n" "$(claudes "$SLICE" | sed "s/sessions/Claude sessions/")"
 fi
-printf "  %-20s %s GB\n" "in use" "$(gb "$used")"
+add "  %-20s %s GB\n" "in use" "$(gb "$used")"
 for d in "$SLICE"/libpod-*.scope; do
   [ -d "$d" ] || continue
   case "$d" in */libpod-conmon-*) continue ;; esac
   id=${d##*/libpod-}; id=${id%.scope}
   m=$(inuse "$d") || continue
-  printf "    %-18s(%s GB, %s)\n" "${NAME[$id]:-${id:0:12}}" "$(gb "$m" | tr -d ' ')" "$(claudes "$d")"
+  n=${NAME[$id]:-${id:0:12}}; pie_args+=("$m:${SLOT[$n]:-0}")
+  add "  @@%s;%-18s(%s GB, %s)\n" "${#pie_args[@]}" "$n" "$(gb "$m" | tr -d ' ')" "$(claudes "$d")"
 done
-printf "  %-20s %s GB   (file + directory caches; freed automatically when needed)\n" "+ caches" "$(gb "$cache")"
+pie_args+=("$cache:light")
+add "@@%s;%-20s %s GB   (file + directory caches; freed automatically when needed)\n" "${#pie_args[@]}" "+ caches" "$(gb "$cache")"
 if [ -n "$cap" ]; then
   # Round in/cache to 0.1 GB first and derive unused from them, so the printed column adds up.
-  t() { echo $(( ($1 * 10 + 536870912) / 1073741824 )); }  # bytes -> tenths of a GB
   unused=$(( ($(t "$cap") - $(t "$used") - $(t "$cache")) * 107374182 )); (( unused < 0 )) && unused=0
-  left=$(( cap - used )); warn_left=$(( cap - WARN_BELOW - used ))
-  (( warn_left < 0 )) && warn_left=0
-  printf "  %-20s %s GB\n" "+ unused" "$(gb "$unused")"
-  printf "  %-20s %s GB\n" "= cap" "$(gb "$cap")"
+  pie_args+=("$unused:gray")
+  add "@@%s;%-20s %s GB\n" "${#pie_args[@]}" "+ unused" "$(gb "$unused")"
+  add "  %-20s %s GB\n" "= cap" "$(gb "$cap")"
+fi
+printf '%s' "$txt" | pie "${pie_args[@]}"
+if [ -n "$cap" ]; then
+  warn_left=$(( cap - WARN_BELOW - used )); (( warn_left < 0 )) && warn_left=0
   echo
   printf "  %-20s %s GB   (unused + caches; %s GB before the memwatch warning)\n" "AVAILABLE" "$(gb $(( unused + $(t "$cache") * 107374182 )))" "$(gb "$warn_left" | tr -d ' ')"
 fi
@@ -112,14 +144,20 @@ share() {  # <cgroup dir>: its CPU use since the first sample, in tenths of a % 
 pct() { printf "%3d%%" $(( ($1 + 5) / 10 )); }
 busy=$(( TOT1 > TOT0 ? (BUSY1 - BUSY0) * 1000 / (TOT1 - TOT0) : 0 ))
 echo
-echo "CPU ($ncpu threads, over the last $(awk -v u=$((T1 - T0)) 'BEGIN{printf "%.1f", u/1000000}') s)"
-printf "  %-20s %s busy   (load %s)\n" "laptop" "$(pct "$busy")" "$(cut -d' ' -f1-3 /proc/loadavg)"
+txt=""; pie_args=()
+add "CPU (%s threads, over the last %s s)\n" "$ncpu" "$(awk -v u=$((T1 - T0)) 'BEGIN{printf "%.1f", u/1000000}')"
+add "  %-20s %s busy   (load %s)\n" "laptop" "$(pct "$busy")" "$(cut -d' ' -f1-3 /proc/loadavg)"
 for d in $(scopes); do
-  id=${d##*/libpod-}; id=${id%.scope}
-  c=$(share "$d") && printf "    %-18s %s\n" "${NAME[$id]:-${id:0:12}}" "$(pct "$c")"
+  id=${d##*/libpod-}; id=${id%.scope}; n=${NAME[$id]:-${id:0:12}}
+  c=$(share "$d") || continue
+  pie_args+=("$c:${SLOT[$n]:-0}")
+  add "  @@%s;%-18s %s\n" "${#pie_args[@]}" "$n" "$(pct "$c")"
 done
 rest=$(( busy - $(share "$SLICE" || echo 0) )); (( rest < 0 )) && rest=0
-printf "    %-18s %s\n" "everything else" "$(pct "$rest")"
+pie_args+=("$rest:7" "$(( 1000 - busy )):gray")
+add "  @@%s;%-18s %s\n" "$(( ${#pie_args[@]} - 1 ))" "everything else" "$(pct "$rest")"
+add "  @@%s;%-18s %s\n" "${#pie_args[@]}" "idle" "$(pct $(( 1000 - busy )))"
+printf '%s' "$txt" | pie "${pie_args[@]}"
 some10() {  # <cpu|io> <cgroup dir>...: the highest "some avg10" among them
   local r=$1 d; shift
   for d; do cat "$d/$r.pressure" 2>/dev/null; done | awk '/^some/{sub("avg10=","",$2); if ($2+0>m) m=$2+0} END{printf "%3.0f%%", m}'
@@ -142,15 +180,17 @@ img_mb=0
 while IFS=$'\t' read -r mnt _ alloc _; do [ -n "$mnt" ] && img_mb=$(( img_mb + alloc )); done <<< "$imgs"
 d_whole=$d_size; d_size=$(( d_size - img_mb )); d_used=$(( d_used - img_mb ))
 echo
-awk -v s="$d_size" -v w="$d_whole" -v u="$d_used" -v a="$d_avail" -v i="$img_mb" 'BEGIN{
+txt=$(awk -v s="$d_size" -v w="$d_whole" -v u="$d_used" -v a="$d_avail" -v i="$img_mb" 'BEGIN{
   if (i > 0) printf "Laptop disk (%.0f GB, less %.0f GB of disk images counted on their own below)\n", w/1024, i/1024
   else printf "Laptop disk (%.0f GB)\n", w/1024
-  printf "  %-31s %5.1f GB used, %.1f GB free (%.0f%% free)\n", "laptop", u/1024, a/1024, 100*a/(u+a) }'
+  printf "  %-31s %5.1f GB used, %.1f GB free (%.0f%% free)\n", "laptop", u/1024, a/1024, 100*a/(u+a) }')
 if [ ! -s "$HIST" ]; then
+  echo "$txt"
   echo "  (no per-container figures yet: the cdisk-scan timer writes them hourly."
   echo "   Run one now: systemctl --user start cdisk-scan; not installed? see ~/ai-tooling/memwatch/CLAUDE.md)"
 else
-  awk -F'\t' -v now="$(date +%s)" -v used="$d_used" '
+  # The awk below ends with a "PIE <value:color>..." line: the slices for the pie beside these rows.
+  txt+=$'\n'$(awk -F'\t' -v now="$(date +%s)" -v used="$d_used" -v avail="$d_avail" -v slots="$SLOTS_CSV" '
     # own files + checkout of container k in scan t; "" if that scan lacks a part the latest one has
     function total(t, k,   c) {
       c = "checkout:" k
@@ -166,6 +206,8 @@ else
     function diff(t, a, b) { return (t && b != "") ? sprintf("%+8.1f", (a - b) / 1024) : sprintf("%8s", "-") }
     function past(t, k) { return ((t, k) in v) ? v[t, k] : "" }
     function gb(x) { return sprintf("%9.1f", x / 1024) }
+    function slice(x, color) { pie = pie " " (x > 0 ? x : 0) ":" color; return "@@" ++np ";" }
+    BEGIN { ns = split(slots, sl, ","); for (i = 1; i <= ns; i++) { split(sl[i], kv, "="); slot[kv[1]] = kv[2] } }
     { ts[NR] = $1; nm[NR] = $2; mb[NR] = $3; v[$1, $2] = $3; if ($1 > L) L = $1 }
     END {
       h = 0; d = 0  # reference scans: the newest at least ~1 h / ~1 day before the latest
@@ -181,13 +223,17 @@ else
         if (total(L, order[j]) > total(L, order[i])) { t = order[i]; order[i] = order[j]; order[j] = t }
       for (i = 1; i <= n; i++) {
         k = order[i]; c = "checkout:" k; a = total(L, k)
-        printf "  %-20s %s %s %s %s %s\n", k, gb(v[L, k]), ((L, c) in v) ? gb(v[L, c]) : sprintf("%9s", "-"), gb(a), diff(h, a, total(h, k)), diff(d, a, total(d, k))
+        printf "%s%-20s %s %s %s %s %s\n", slice(a, (k in slot) ? slot[k] : 0), k, gb(v[L, k]), ((L, c) in v) ? gb(v[L, c]) : sprintf("%9s", "-"), gb(a), diff(h, a, total(h, k)), diff(d, a, total(d, k))
       }
-      printf "  %-40s %s %s %s\n", "container images + unused old layers", gb(v[L, "_images"]), diff(h, v[L, "_images"], past(h, "_images")), diff(d, v[L, "_images"], past(d, "_images"))
+      printf "%s%-40s %s %s %s\n", slice(v[L, "_images"], 6), "container images + unused old layers", gb(v[L, "_images"]), diff(h, v[L, "_images"], past(h, "_images")), diff(d, v[L, "_images"], past(d, "_images"))
       a = rest(L)
-      printf "  %-40s %s %s %s\n", "everything else (your files, system)", gb(a), diff(h, a, rest(h)), diff(d, a, rest(d))
+      printf "%s%-40s %s %s %s\n", slice(a, 7), "everything else (your files, system)", gb(a), diff(h, a, rest(h)), diff(d, a, rest(d))
+      printf "%s%-40s %s\n", slice(avail, "gray"), "free (now)", gb(avail)
+      print "PIE" pie
     }
-  ' "$HIST"
+  ' "$HIST")
+  read -ra pie_args <<< "$(sed -n 's/^PIE //p' <<< "$txt")"
+  grep -v '^PIE' <<< "$txt" | pie "${pie_args[@]}"
 fi
 if (( d_avail * 10 < d_size )); then
   echo "  NOTE: under 10% of the laptop disk is free. What to clean, biggest first: ~/this-laptop/docs/disk/CLAUDE.md"

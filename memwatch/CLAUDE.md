@@ -8,7 +8,7 @@ The dev containers (started by `launch-container`, `host-scripts/launch-containe
 limit, the user-level `claude-containers.slice` (see the launcher's header for its numbers). These tools
 watch that slice. Files: `memwatch-events.sh` (producer, user service `memwatch`, unit `memwatch.service`
 here), `memlib.sh` (the shared "memory in use" measure), `memguard.py` (the kill), `cmem.sh` (on PATH as
-`cmem`), `cdisk-scan.sh` (per-container disk sizes for `cmem`, user timer `cdisk-scan.timer`), and the consumer hook `hooks/memwatch-hook.sh` (installed by `hooks/install.sh`).
+`cmem`; its pies are `pie.py`), `cdisk-scan.sh` (per-container disk sizes for `cmem`, user timer `cdisk-scan.timer`), and the consumer hook `hooks/memwatch-hook.sh` (installed by `hooks/install.sh`).
 
 Install: `cp memwatch/memwatch.service ~/.config/systemd/user/ && systemctl --user daemon-reload &&
 systemctl --user enable --now memwatch`; for cmem's disk figures `cp memwatch/cdisk-scan.{service,timer}
@@ -19,10 +19,23 @@ systemctl --user enable --now memwatch`; for cmem's disk figures `cp memwatch/cd
 `cmem` (`memwatch/cmem.sh`, on PATH as `cmem`) splits the cap into
 in use (memlib.sh's measure, same as memwatch; also per container with its Claude sessions; a `claude` process with a terminal counts as a session, one without, e.g. `claude -p` launched by a script, as "headless") + caches (file cache and dentry/inode cache, freed
 on demand) + unused = cap, and prints AVAILABLE = unused + caches (and how much is left before
-the memwatch warning), plus the laptop's `MemAvailable` (free + droppable file cache; excludes tmpfs/shmem). The figures are rounded so the column adds up. Use it before starting another container session. `cmem --watch` (or `-w`) refreshes every 10 s, `cmem --watch 3` every 3 s; the terminal title reads `cmem` while it runs and is restored on Ctrl-C (xterm title stack, which gnome-terminal supports).
+the memwatch warning), plus the laptop's `MemAvailable` (free + droppable file cache; excludes tmpfs/shmem). The figures are rounded so the column adds up. Use it before starting another container session. `cmem --watch` (or `-w`) refreshes every 10 s, `cmem --watch 3` every 3 s; the terminal title reads `cmem` while it runs and is restored on Ctrl-C (xterm title stack, which gnome-terminal supports). `--watch` is cmem's own redraw loop on the alternate screen, not `watch(1)`: Ubuntu 22.04's procps 3.3.17 `watch` can't pass 24-bit color, so don't go back to it.
 Below that it prints CPU and disk (next sections).
 htop can't show this split: it only shows the whole laptop. If the laptop has less available than
 the containers have left, the laptop's RAM is the real limit, and `cmem` says so.
+
+## `cmem` pie charts (2026-12-18)
+
+Memory (containers + caches + unused = cap), CPU (containers + everything else + idle) and disk (containers, images,
+everything else, free now) each get a pie at the left of their rows, under the section's first line; a `●` on a row
+marks its slice. `pie.py` draws them: cmem builds each section's text with `@@N;` markers (N = slice position) and passes
+the slices as `VALUE:COLOR` arguments. The pie is `▀` half blocks in 24-bit color (two square pixels per character), so
+it comes out round; VTE 0.68 has no sixel, so real images aren't an option. Colors: each container keeps one palette
+slot (1-5, alphabetical over running containers and the last disk scan) in all three pies, 6 = container images,
+7 = everything else, gray = unused/free/idle, tan = caches. No pies (and the markers turn into plain indentation) when
+stdout isn't a terminal, with `NO_COLOR=1`, with `cmem --no-pie`, or when a section doesn't fit beside its pie (the width
+ignores a trailing `   (note)`). Test: `cmem | grep -c $'\e'` is 0; `COLUMNS=130 script -qc cmem /dev/null | grep -c
+$'\e\[38;2'` is above 0; `cmem --no-pie` in a terminal has no color.
 
 ## `cmem` CPU section (2026-12-16)
 
