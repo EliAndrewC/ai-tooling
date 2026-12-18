@@ -75,8 +75,8 @@ rerun only removes verbs this tool added before.
    answers become `set TITLE yes|no`. Never mark a title `yes` without him.
 5. Run `export`, then `apply --dry-run`, then `apply`. Update the totals line under "Extra verbs".
    Commit and push `verbs.json` here (the public repo). On Eli's laptop, also commit and push the
-   private state: `~/.config/spinner-verbs` links to `~/this-laptop/docs/spinner-verbs/`. Add a
-   `LOG.md` line there too.
+   private state: `~/.config/spinner-verbs` links to `~/this-laptop/docs/spinner-verbs/`. Record it
+   there too: an incident file in `docs/spinner-verbs/incidents/` plus its line in that repo's `LOG.md` index.
    Report the new totals as a table: built-ins / DSK / extras, with per-category counts and percentages.
 6. `status --check-doc` lists ledger titles no longer in the doc (renamed or removed). Ask whether a
    renamed title keeps its verdict.
