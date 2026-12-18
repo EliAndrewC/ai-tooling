@@ -71,7 +71,9 @@ export function compile(rules) {
         compiled.push({ rule, re: new RegExp(rule.pattern, flags) })
       } else if (rule.from && typeof rule.to === "string") {
         const flags = rule.case === "exact" ? "gu" : "giu"
-        compiled.push({ rule, re: wordRegex(rule.from, flags) })
+        // Each word of `from`, lowercased: correct() skips the rule when one is missing from the text.
+        const needles = rule.from.trim().toLowerCase().split(/\s+/)
+        compiled.push({ rule, re: wordRegex(rule.from, flags), needles })
       }
     } catch (err) {
       // A bad pattern skips that rule only; voice-corrections check reports it
@@ -81,18 +83,28 @@ export function compile(rules) {
 }
 
 export function correct(text, compiled) {
-  for (const { rule, re } of compiled) {
+  // Skip a `from` rule whose words aren't all in the text (plain substring test, lowercased) before running
+  // its regex. A regex with \p{L} classes costs ~1.5 ms to compile on its first use in Node 12, so a fresh
+  // process (`voice-corrections try`, run per dictation by whisper-toggle) spent ~250 ms on 145 rules that
+  // mostly can't match. Exact: a whole-word, case-insensitive match contains each word as a substring.
+  let lower = null
+  for (const { rule, re, needles } of compiled) {
     re.lastIndex = 0
     if (rule.pattern) {
+      const before = text
       text = text.replace(re, rule.to)
+      if (text !== before) lower = null
       continue
     }
+    if (lower === null) lower = text.toLowerCase()
+    if (needles && !needles.every(n => lower.includes(n))) continue
     const source = text
     text = source.replace(re, (matched, ...rest) => {
       const index = rest[rest.length - 2]
       if ((rule.near || rule.not_near) && !contextOk(rule, source, index, matched.length)) return matched
       return caseFor(rule.to, matched, source, index)
     })
+    if (text !== source) lower = null
   }
   return text
 }
