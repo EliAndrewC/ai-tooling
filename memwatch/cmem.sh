@@ -40,6 +40,7 @@ fi
 
 U=$(id -u)
 SLICE="${MEMWATCH_SLICE:-/sys/fs/cgroup/user.slice/user-$U.slice/user@$U.service/claude.slice/claude-containers.slice}"
+MEMINFO="${CMEM_MEMINFO:-/proc/meminfo}"  # CMEM_MEMINFO, CMEM_DESK_STALL, CMEM_CONT_STALL: made-up figures for the tests
 WARN_BELOW=$(( ${MEMWATCH_WARN_BELOW_CAP_MB:-1024} * 1048576 ))
 
 gb() { awk -v b="$1" 'BEGIN{printf "%5.1f", b/1073741824}'; }
@@ -73,8 +74,8 @@ for f in memory.max memory.high; do
   v=$(cat "$SLICE/$f" 2>/dev/null); [[ "$v" =~ ^[0-9]+$ ]] && { cap=$v; break; }
 done
 used=$(inuse "$SLICE"); raw=$(cat "$SLICE/memory.current")
-host_avail=$(( $(awk '$1=="MemAvailable:"{print $2}' /proc/meminfo) * 1024 ))
-host_total=$(( $(awk '$1=="MemTotal:"{print $2}' /proc/meminfo) * 1024 ))
+host_avail=$(( $(awk '$1=="MemAvailable:"{print $2}' "$MEMINFO") * 1024 ))
+host_total=$(( $(awk '$1=="MemTotal:"{print $2}' "$MEMINFO") * 1024 ))
 
 declare -A NAME
 while read -r id name; do NAME[$id]=${name#claude-}; done \
@@ -87,7 +88,20 @@ PIE="$HERE/pie.py"
 # Blocks are captured before they are laid out, so what stdout is has to be asked here.
 if { [ -t 1 ] || [ -n "${CMEM_TTY:-}" ]; } && [ -z "${CMEM_NO_PIE:-}" ] && [ -z "${NO_COLOR:-}" ]; then COLOR=1; else COLOR=""; fi
 if [ -t 1 ]; then export COLUMNS="${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}"; elif [ -z "${CMEM_TTY:-}" ]; then export CMEM_STACK=1; fi
-NOTES=""  # NOTE lines, printed under everything: too wide to fit beside another block
+# Printed under everything (too wide to fit beside another block). An orange NOTE could become a problem; a red WARNING is
+# one now. Warnings come first. Figures of concern in the blocks take the same two colors.
+NOTES=""; WARNINGS=""
+ORANGE=""; RED=""; OFF=""
+[ -n "$COLOR" ] && { ORANGE=$'\e[38;2;240;150;40m'; RED=$'\e[1;38;2;255;85;85m'; OFF=$'\e[0m'; }
+note() { NOTES+="  ${ORANGE}NOTE: $1$OFF"$'\n'; }
+warning() { WARNINGS+="  ${RED}WARNING: $1$OFF"$'\n'; }
+over() { awk -v a="$1" -v b="$2" 'BEGIN{exit !(a + 0 >= b + 0)}'; }  # over <number> <limit>: decimals allowed
+level() {  # level <text> <number> <orange from> <red from>: the text, colored by how high the number is
+  if over "$2" "$4"; then printf '%s' "$RED$1$OFF"; elif over "$2" "$3"; then printf '%s' "$ORANGE$1$OFF"; else printf '%s' "$1"; fi
+}
+disk_note() {  # disk_note <free> <size> <name> <what to do>: NOTE under 10% free, WARNING under 5%
+  if (( $1 * 20 < $2 )); then warning "under 5% of $3 is free. $4"; elif (( $1 * 10 < $2 )); then note "under 10% of $3 is free. $4"; fi
+}
 pie() { if [ -n "$COLOR" ]; then python3 "$PIE" "$@"; else NO_COLOR=1 python3 "$PIE"; fi; }
 # Each container keeps one palette slot (1-5, by name) in every pie; 6 = container images, 7 = everything else.
 declare -A SLOT
@@ -130,12 +144,13 @@ if [ -n "$cap" ]; then
 fi
 if [ -n "$cap" ]; then
   warn_left=$(( cap - WARN_BELOW - used )); (( warn_left < 0 )) && warn_left=0
-  add "  %-16s %s GB   (%s to warning)\n" "AVAILABLE" "$(gb $(( unused + $(t "$cache") * 107374182 )))" "$(gb "$warn_left" | tr -d ' ')"
+  c_avail="$(gb $(( unused + $(t "$cache") * 107374182 ))) GB"; (( warn_left == 0 )) && c_avail="$RED$c_avail$OFF"
+  add "  %-16s %s   (%s to warning)\n" "AVAILABLE" "$c_avail" "$(gb "$warn_left" | tr -d ' ')"
 fi
 B_CONT=$(printf '%s' "$txt" | pie "${pie_args[@]}")
 
 # The laptop's RAM without what the containers hold (their use and their caches), by the same measure as inuse().
-read -r m_free m_file < <(awk '{v[$1]=$2} END{printf "%.0f %.0f\n", v["MemFree:"]*1024, (v["Active(file):"]+v["Inactive(file):"]+v["SReclaimable:"]-v["Mapped:"])*1024}' /proc/meminfo)
+read -r m_free m_file < <(awk '{v[$1]=$2} END{printf "%.0f %.0f\n", v["MemFree:"]*1024, (v["Active(file):"]+v["Inactive(file):"]+v["SReclaimable:"]-v["Mapped:"])*1024}' "$MEMINFO")
 h_cache=$(( m_file - cache )); (( h_cache < 0 )) && h_cache=0
 h_used=$(( host_total - raw - m_free - h_cache )); (( h_used < 0 )) && h_used=0
 txt=""; pie_args=("$h_used:7" "$h_cache:light" "$m_free:gray")
@@ -144,10 +159,27 @@ add "@@1;%-20s %s GB   (desktop, apps, system)\n" "in use" "$(gb "$h_used")"
 add "@@2;%-20s %s GB   (freed when needed)\n" "+ caches" "$(gb "$h_cache")"
 add "@@3;%-20s %s GB\n" "+ free" "$(gb "$m_free")"
 add "  %-20s %s GB\n" "= not in containers" "$(gb $(( host_total - raw )))"
-add "  %-20s %s GB   (whole laptop)\n" "AVAILABLE" "$(gb "$host_avail")"
+# RAM is the limit when programs wait for it, not when a cap says it could be. From 373,000 sysmon samples to 2026-12-19:
+# with 5 GB or more available the share of time anything waited for memory was 0% (median); under 3 GB 5%, under 2 GB 9%.
+# avg60, so one short wait doesn't turn the line red.
+some60() { local d; for d; do cat "$d/memory.pressure" 2>/dev/null; done | awk '/^some/{sub("avg60=","",$3); if ($3+0>m) m=$3+0} END{printf "%.1f", m}'; }
+UM=${SLICE%%/claude.slice*}  # user@.service
+desk_stall=${CMEM_DESK_STALL:-$(some60 "$UM/session.slice" "$UM/app.slice")}
+cont_stall=${CMEM_CONT_STALL:-$(some60 "$SLICE")}
+h_avail="$(gb "$host_avail") GB"
+if (( host_avail < 2147483648 )); then h_avail="$RED$h_avail$OFF"; elif (( host_avail < 3221225472 )); then h_avail="$ORANGE$h_avail$OFF"; fi
+add "  %-20s %s   (whole laptop)\n" "AVAILABLE" "$h_avail"
 B_HOST=$(printf '%s' "$txt" | pie "${pie_args[@]}")
-if [ -n "$cap" ] && (( host_avail < left )); then
-  NOTES+="  NOTE: the laptop has less RAM available than the containers' cap allows; the laptop's RAM is the real limit."$'\n'
+host_gb="$(gb "$host_avail" | tr -d ' ') GB"
+if over "$desk_stall" 5; then
+  warning "laptop RAM is the bottleneck: desktop programs spent ${desk_stall}% of the last minute waiting for memory ($host_gb available)."
+elif (( host_avail < 2147483648 )); then
+  warning "the laptop is nearly out of RAM: $host_gb available."
+elif [ -n "$cap" ] && (( host_avail < left )); then
+  note "laptop RAM could become the limit: $host_gb available, and the containers' cap lets them take $(gb "$left" | tr -d ' ') GB more."
+fi
+if over "$cont_stall" 10; then
+  warning "the containers are short of RAM: they spent ${cont_stall}% of the last minute waiting for memory."
 fi
 
 # CPU: the second sample. Percentages are of the whole laptop (all threads = 100%).
@@ -177,13 +209,14 @@ some10() {  # <cpu|io> <cgroup dir>...: the highest "some avg10" among them
   local r=$1 d; shift
   for d; do cat "$d/$r.pressure" 2>/dev/null; done | awk '/^some/{sub("avg10=","",$2); if ($2+0>m) m=$2+0} END{printf "%3.0f%%", m}'
 }
-UM=${SLICE%%/claude.slice*}  # user@.service; Xorg runs outside it, in the login session's scope
+# Xorg runs outside $UM, in the login session's scope
 xorg=$(pgrep -x Xorg | head -1); xorg=${xorg:+/sys/fs/cgroup$(sed -n 's/^0:://p' "/proc/$xorg/cgroup" 2>/dev/null)}
-# "desktop + apps" waiting is the figure that climbs when the laptop feels slow.
+# "desktop + apps" waiting is the figure that climbs when the laptop feels slow: orange from 10%, red from 25%. The containers'
+# isn't colored: they have the low weight, so waiting is normal for them.
 add "  %-21s %6s %6s\n" "waiting, last 10 s" "CPU" "disk"
 add "    %-19s %6s %6s\n" "containers" "$(some10 cpu "$SLICE")" "$(some10 io "$SLICE")"
-add "    %-19s %6s %6s\n" "desktop + apps" \
-  "$(some10 cpu "$UM/session.slice" "$UM/app.slice" $xorg)" "$(some10 io "$UM/session.slice" "$UM/app.slice" $xorg)"
+w_cpu=$(some10 cpu "$UM/session.slice" "$UM/app.slice" $xorg); w_io=$(some10 io "$UM/session.slice" "$UM/app.slice" $xorg)
+add "    %-19s %s %s\n" "desktop + apps" "$(level "$(printf '%6s' "$w_cpu")" "${w_cpu%\%}" 10 25)" "$(level "$(printf '%6s' "$w_io")" "${w_io%\%}" 10 25)"
 B_CPU=$(printf '%s' "$txt" | pie "${pie_args[@]}")
 
 # Disk: live df for the totals; per-container sizes from cdisk-scan's cache (a live du takes minutes).
@@ -206,8 +239,7 @@ txt=$(awk -v s="$d_size" -v w="$d_whole" -v u="$d_used" -v a="$d_avail" -v i="$i
   printf "  %-9s %5.1f GB used, %.1f GB free (%.0f%% free)\n", "laptop", u/1024, a/1024, 100*a/(u+a) }')
 if [ ! -s "$HIST" ]; then
   B_DISK="$txt"
-  NOTES+="  NOTE: no per-container disk figures yet: the cdisk-scan timer writes them hourly. Run one now: systemctl --user start"$'\n'
-  NOTES+="  cdisk-scan; not installed? see ~/ai-tooling/memwatch/CLAUDE.md"$'\n'
+  note "no per-container disk figures yet (written hourly). Run one now: systemctl --user start cdisk-scan; see ~/ai-tooling/memwatch/CLAUDE.md"
 else
   # The awk below ends with a "PIE <value:color>..." line: the slices for the pie beside these rows.
   txt+=$'\n'$(awk -F'\t' -v now="$(date +%s)" -v used="$d_used" -v avail="$d_avail" -v slots="$SLOTS_CSV" '
@@ -260,9 +292,7 @@ else
   read -ra pie_args <<< "$(sed -n 's/^PIE //p' <<< "$txt")"
   B_DISK=$(grep -v '^PIE' <<< "$txt" | pie "${pie_args[@]}")
 fi
-if (( d_avail * 10 < d_size )); then
-  NOTES+="  NOTE: under 10% of the laptop disk is free. What to clean, biggest first: ~/this-laptop/docs/disk/CLAUDE.md"$'\n'
-fi
+disk_note "$d_avail" "$d_size" "the laptop disk" "What to clean, biggest first: ~/this-laptop/docs/disk/CLAUDE.md"
 # Each image: its own size, use and free (live df, with a pie; used = the color of the container named like its folder),
 # and its change since the scans ~1 h / ~1 day ago. The scan skips hours when the disk is busy, so the label gives the
 # real age of the scan compared with. The first one goes beside the laptop disk, any others under it in pairs.
@@ -282,11 +312,9 @@ while IFS=$'\t' read -r mnt _ _ isize iused iavail; do
       printf "  %-11s %s%s\n", "change", diff(h), (d && d != h) ? ", " diff(d) : ""
     }' "$( [ -f "$HIST" ] && echo "$HIST" || echo /dev/null )")
   B_IMGS+=("$(pie "$iused:${SLOT[${mnt##*/}]:-7}" "$iavail:gray" <<< "$txt")")
-  if (( iavail * 10 < isize )); then
-    NOTES+="  NOTE: under 10% of ${mnt/#$HOME/\~}'s disk image is free. What fills it, and growing it: ~/this-laptop/docs/memory/diagram-fs-plan.md"$'\n'
-  fi
+  disk_note "$iavail" "$isize" "${mnt/#$HOME/\~}'s disk image" "What fills it, and growing it: ~/this-laptop/docs/memory/diagram-fs-plan.md"
 done <<< "$imgs"
 
 python3 "$HERE/beside.py" "$B_HOST" "$B_CONT" "$B_CPU" "$B_ACT" "$B_DISK" "${B_IMGS[@]}"
-[ -n "$NOTES" ] && printf '\n%s' "$NOTES"
+[ -n "$WARNINGS$NOTES" ] && printf '\n%s' "$WARNINGS$NOTES"
 exit 0

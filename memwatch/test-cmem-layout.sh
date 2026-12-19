@@ -25,4 +25,17 @@ ok "side by side" "$(COLUMNS=20 ./beside.py $'ab\nc' xy ff gg | head -1)" "ab   
 ok "stacked when narrow" "$(COLUMNS=6 ./beside.py ab xy | paste -sd,)" "ab,,xy"
 ok "odd block alone" "$(COLUMNS=20 ./beside.py ab xy zz | paste -sd,)" "ab   xy,,zz"
 ok "color codes have no width" "$(COLUMNS=7 ./beside.py $'\e[31mab\e[0m' xy | wc -l)" 1
+# Notes and warnings, through cmem itself with made-up RAM figures (needs the containers' slice, so a real host).
+mem() { sed -E "s/^(MemAvailable: +)[0-9]+/\1$1/" /proc/meminfo > "$T/meminfo$1"; echo "$T/meminfo$1"; }
+run() { CMEM_MEMINFO=$(mem "$1") CMEM_DESK_STALL=$2 CMEM_CONT_STALL=$3 ./cmem.sh > "$T/$4" 2>&1; }
+run 4000000 0 0 could & run 6000000 8.2 0 waiting & run 1500000 0 0 out & run 15000000 0 0 fine & run 15000000 0 22 cont &
+NO_COLOR= CMEM_TTY=1 COLUMNS=141 CMEM_MEMINFO=$(mem 1500001) CMEM_DESK_STALL=0 CMEM_CONT_STALL=0 ./cmem.sh > "$T/color" 2>&1 & wait
+has "RAM could become the limit: a note" "NOTE: laptop RAM could become the limit" "$(cat "$T/could")"
+has "desktop waits for RAM: a warning" "WARNING: laptop RAM is the bottleneck" "$(cat "$T/waiting")"
+has "nearly out of RAM: a warning" "WARNING: the laptop is nearly out" "$(cat "$T/out")"
+has "containers wait for RAM: a warning" "WARNING: the containers are short" "$(cat "$T/cont")"
+ok "plenty of RAM: nothing said" "$(grep -cE '(NOTE|WARNING).*RAM' "$T/fine")" 0
+ok "a warning replaces the note" "$(grep -c 'could become' "$T/waiting")" 0
+ok "warning is red" "$(grep -c $'\e\\[1;38;2;255;85;85mWARNING' "$T/color")" 1
+ok "no shell errors" "$(cat "$T"/{could,waiting,out,fine,cont,color} | grep -c 'cmem.sh: line')" 0
 exit $bad

@@ -65,6 +65,12 @@ yellow < 20, red from 20) plus the total written today, from the disk columns of
 (`CMEM_SYSMON_LOGS`). Not a pie and not a "% of maximum": the drive has no fixed maximum (it has stalled at 10 MB/s), so the
 read delay is what shows a bottleneck. Test both: `./test-cmem-layout.sh`.
 
+**Notes and warnings (Eli, 2026-12-19):** orange NOTE = could become a problem, red WARNING = is one now, warnings first. Don't
+call a possible limit the limit. RAM: NOTE when the laptop has less available than the containers' cap lets them take;
+WARNING when desktop programs waited for memory 5%+ of the last minute, the laptop has under 2 GB available, or the
+containers waited 10%+. Disks: NOTE under 10% free, WARNING under 5%. The figures themselves turn orange/red too: laptop
+AVAILABLE (3 / 2 GB), containers' AVAILABLE at memwatch's warning, "desktop + apps" waiting (10 / 25%), read delay (10 / 20 ms).
+
 Laptop RAM (in use + caches + free = all RAM less what the containers hold, same measure as `inuse`), memory (containers + caches + unused = cap), CPU (containers + everything else + idle) and disk (containers, images,
 everything else, free now), and each disk image (used + free now, live `df`; `~/l7r/diagram`, 2026-12-19) each get a pie at the left of their rows, under the section's first line; a `●` on a row
 marks its slice. `pie.py` draws them: cmem builds each section's text with `@@N;` markers (N = slice position) and passes
