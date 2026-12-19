@@ -12,8 +12,11 @@
 #   cmem                   one snapshot
 #   cmem --watch [SECS]    refresh every SECS s (default 10; -w works too), Ctrl-C to stop.
 #                          The terminal's title is "cmem" meanwhile and goes back afterwards.
-#   cmem --no-pie ...      without the pie charts (also NO_COLOR=1, or when output isn't a terminal)
-# Pie charts: memory, CPU, disk and each disk image (~/l7r/diagram) get one at the left of their rows (pie.py); a ● on a row is its slice.
+#   cmem --no-pie ...      without the pie charts and colors (also NO_COLOR=1, or when output isn't a terminal)
+# Layout, two blocks to a row when the terminal is wide enough (~140 columns), else one under the other (beside.py):
+#   laptop RAM without the containers | containers' RAM;  CPU | disk activity;  laptop disk | disk image (~/l7r/diagram).
+# Each but disk activity has a pie at the left of its rows (pie.py); a ● on a row is its slice. Disk activity
+# (disk-activity.py) graphs the last 10 minutes from sysmon's log (CMEM_SYSMON_LOGS, default ~/this-laptop/docs/memory/logs).
 set -u
 [ "${1:-}" = "--no-pie" ] && { export CMEM_NO_PIE=1; shift; }
 if [ "${1:-}" = "-w" ] || [ "${1:-}" = "--watch" ]; then
@@ -50,7 +53,7 @@ claudes() {  # "3 sessions" or "3 sessions + 2 headless": claude processes in a 
     set -- $rest  # $5 is tty_nr; 0 means no controlling terminal
     if [ "${5:-0}" != 0 ]; then i=$((i + 1)); else h=$((h + 1)); fi
   done
-  echo "$i sessions$( ((h)) && echo " + $h headless")"
+  echo "$i session$( ((i == 1)) || echo s)$( ((h)) && echo " + $h headless")"
 }
 
 if [ ! -d "$SLICE" ]; then
@@ -79,8 +82,13 @@ while read -r id name; do NAME[$id]=${name#claude-}; done \
 
 # Pie charts (pie.py): each section's rows carry @@N markers that become colored swatches, the pie beside them.
 # Off (markers become spaces) when stdout isn't a terminal (--watch sets CMEM_TTY), with NO_COLOR, or --no-pie.
-PIE="$(dirname "$(readlink -f "$0")")/pie.py"
-pie() { if { [ -t 1 ] || [ -n "${CMEM_TTY:-}" ]; } && [ -z "${CMEM_NO_PIE:-}" ]; then python3 "$PIE" "$@"; else NO_COLOR=1 python3 "$PIE"; fi; }
+HERE="$(dirname "$(readlink -f "$0")")"
+PIE="$HERE/pie.py"
+# Blocks are captured before they are laid out, so what stdout is has to be asked here.
+if { [ -t 1 ] || [ -n "${CMEM_TTY:-}" ]; } && [ -z "${CMEM_NO_PIE:-}" ] && [ -z "${NO_COLOR:-}" ]; then COLOR=1; else COLOR=""; fi
+if [ -t 1 ]; then export COLUMNS="${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}"; elif [ -z "${CMEM_TTY:-}" ]; then export CMEM_STACK=1; fi
+NOTES=""  # NOTE lines, printed under everything: too wide to fit beside another block
+pie() { if [ -n "$COLOR" ]; then python3 "$PIE" "$@"; else NO_COLOR=1 python3 "$PIE"; fi; }
 # Each container keeps one palette slot (1-5, by name) in every pie; 6 = container images, 7 = everything else.
 declare -A SLOT
 slot_n=0
@@ -98,9 +106,9 @@ t() { echo $(( ($1 * 10 + 536870912) / 1073741824 )); }  # bytes -> tenths of a 
 txt=""; pie_args=()
 add() { local l; printf -v l "$@"; txt+=$l; }
 if [ -n "$cap" ]; then
-  add "Claude containers: %s GB cap, %s\n" "$(gb "$cap" | tr -d ' ')" "$(claudes "$SLICE" | sed "s/sessions/Claude sessions/")"
+  add "Claude containers: %s GB cap, %s\n" "$(gb "$cap" | tr -d ' ')" "$(claudes "$SLICE")"
 else
-  add "Claude containers: no cap set, %s\n" "$(claudes "$SLICE" | sed "s/sessions/Claude sessions/")"
+  add "Claude containers: no cap set, %s\n" "$(claudes "$SLICE")"
 fi
 add "  %-20s %s GB\n" "in use" "$(gb "$used")"
 for d in "$SLICE"/libpod-*.scope; do
@@ -109,10 +117,10 @@ for d in "$SLICE"/libpod-*.scope; do
   id=${d##*/libpod-}; id=${id%.scope}
   m=$(inuse "$d") || continue
   n=${NAME[$id]:-${id:0:12}}; pie_args+=("$m:${SLOT[$n]:-0}")
-  add "  @@%s;%-18s(%s GB, %s)\n" "${#pie_args[@]}" "$n" "$(gb "$m" | tr -d ' ')" "$(claudes "$d")"
+  add "  @@%s;%-12s(%s GB, %s)\n" "${#pie_args[@]}" "$n" "$(gb "$m" | tr -d ' ')" "$(claudes "$d")"
 done
 pie_args+=("$cache:light")
-add "@@%s;%-20s %s GB   (file + directory caches; freed automatically when needed)\n" "${#pie_args[@]}" "+ caches" "$(gb "$cache")"
+add "@@%s;%-20s %s GB   (freed when needed)\n" "${#pie_args[@]}" "+ caches" "$(gb "$cache")"
 if [ -n "$cap" ]; then
   # Round in/cache to 0.1 GB first and derive unused from them, so the printed column adds up.
   unused=$(( ($(t "$cap") - $(t "$used") - $(t "$cache")) * 107374182 )); (( unused < 0 )) && unused=0
@@ -120,17 +128,26 @@ if [ -n "$cap" ]; then
   add "@@%s;%-20s %s GB\n" "${#pie_args[@]}" "+ unused" "$(gb "$unused")"
   add "  %-20s %s GB\n" "= cap" "$(gb "$cap")"
 fi
-printf '%s' "$txt" | pie "${pie_args[@]}"
 if [ -n "$cap" ]; then
   warn_left=$(( cap - WARN_BELOW - used )); (( warn_left < 0 )) && warn_left=0
-  echo
-  printf "  %-20s %s GB   (unused + caches; %s GB before the memwatch warning)\n" "AVAILABLE" "$(gb $(( unused + $(t "$cache") * 107374182 )))" "$(gb "$warn_left" | tr -d ' ')"
+  add "  %-20s %s GB   (%s to warning)\n" "AVAILABLE" "$(gb $(( unused + $(t "$cache") * 107374182 )))" "$(gb "$warn_left" | tr -d ' ')"
 fi
-echo
-echo "Laptop"
-printf "  %-20s %s GB of %s GB   (free + file cache)\n" "available" "$(gb "$host_avail")" "$(gb "$host_total")"
+B_CONT=$(printf '%s' "$txt" | pie "${pie_args[@]}")
+
+# The laptop's RAM without what the containers hold (their use and their caches), by the same measure as inuse().
+read -r m_free m_file < <(awk '{v[$1]=$2} END{printf "%.0f %.0f\n", v["MemFree:"]*1024, (v["Active(file):"]+v["Inactive(file):"]+v["SReclaimable:"]-v["Mapped:"])*1024}' /proc/meminfo)
+h_cache=$(( m_file - cache )); (( h_cache < 0 )) && h_cache=0
+h_used=$(( host_total - raw - m_free - h_cache )); (( h_used < 0 )) && h_used=0
+txt=""; pie_args=("$h_used:7" "$h_cache:light" "$m_free:gray")
+add "Laptop RAM: %s GB, less %s GB held by the containers\n" "$(gb "$host_total" | tr -d ' ')" "$(gb "$raw" | tr -d ' ')"
+add "@@1;%-20s %s GB   (desktop, apps, system)\n" "in use" "$(gb "$h_used")"
+add "@@2;%-20s %s GB   (freed when needed)\n" "+ caches" "$(gb "$h_cache")"
+add "@@3;%-20s %s GB\n" "+ free" "$(gb "$m_free")"
+add "  %-20s %s GB\n" "= not in containers" "$(gb $(( host_total - raw )))"
+add "  %-20s %s GB   (whole laptop)\n" "AVAILABLE" "$(gb "$host_avail")"
+B_HOST=$(printf '%s' "$txt" | pie "${pie_args[@]}")
 if [ -n "$cap" ] && (( host_avail < left )); then
-  echo "  NOTE: the host has less free than the containers' cap allows; host RAM is the real limit."
+  NOTES+="  NOTE: the laptop has less RAM available than the containers' cap allows; the laptop's RAM is the real limit."$'\n'
 fi
 
 # CPU: the second sample. Percentages are of the whole laptop (all threads = 100%).
@@ -143,7 +160,6 @@ share() {  # <cgroup dir>: its CPU use since the first sample, in tenths of a % 
 }
 pct() { printf "%3d%%" $(( ($1 + 5) / 10 )); }
 busy=$(( TOT1 > TOT0 ? (BUSY1 - BUSY0) * 1000 / (TOT1 - TOT0) : 0 ))
-echo
 txt=""; pie_args=()
 add "CPU (%s threads, over the last %s s)\n" "$ncpu" "$(awk -v u=$((T1 - T0)) 'BEGIN{printf "%.1f", u/1000000}')"
 add "  %-20s %s busy   (load %s)\n" "laptop" "$(pct "$busy")" "$(cut -d' ' -f1-3 /proc/loadavg)"
@@ -157,17 +173,18 @@ rest=$(( busy - $(share "$SLICE" || echo 0) )); (( rest < 0 )) && rest=0
 pie_args+=("$rest:7" "$(( 1000 - busy )):gray")
 add "  @@%s;%-18s %s\n" "$(( ${#pie_args[@]} - 1 ))" "everything else" "$(pct "$rest")"
 add "  @@%s;%-18s %s\n" "${#pie_args[@]}" "idle" "$(pct $(( 1000 - busy )))"
-printf '%s' "$txt" | pie "${pie_args[@]}"
 some10() {  # <cpu|io> <cgroup dir>...: the highest "some avg10" among them
   local r=$1 d; shift
   for d; do cat "$d/$r.pressure" 2>/dev/null; done | awk '/^some/{sub("avg10=","",$2); if ($2+0>m) m=$2+0} END{printf "%3.0f%%", m}'
 }
 UM=${SLICE%%/claude.slice*}  # user@.service; Xorg runs outside it, in the login session's scope
 xorg=$(pgrep -x Xorg | head -1); xorg=${xorg:+/sys/fs/cgroup$(sed -n 's/^0:://p' "/proc/$xorg/cgroup" 2>/dev/null)}
-printf "  %-21s %6s %6s\n" "waiting, last 10 s" "CPU" "disk"
-printf "    %-19s %6s %6s\n" "containers" "$(some10 cpu "$SLICE")" "$(some10 io "$SLICE")"
-printf "    %-19s %6s %6s   (if this climbs, the laptop feels slow)\n" "desktop + apps" \
+# "desktop + apps" waiting is the figure that climbs when the laptop feels slow.
+add "  %-21s %6s %6s\n" "waiting, last 10 s" "CPU" "disk"
+add "    %-19s %6s %6s\n" "containers" "$(some10 cpu "$SLICE")" "$(some10 io "$SLICE")"
+add "    %-19s %6s %6s\n" "desktop + apps" \
   "$(some10 cpu "$UM/session.slice" "$UM/app.slice" $xorg)" "$(some10 io "$UM/session.slice" "$UM/app.slice" $xorg)"
+B_CPU=$(printf '%s' "$txt" | pie "${pie_args[@]}")
 
 # Disk: live df for the totals; per-container sizes from cdisk-scan's cache (a live du takes minutes).
 STORAGE="${CDISK_STORAGE:-$HOME/.local/share/containers/storage}"
@@ -178,16 +195,19 @@ read -r d_size d_used d_avail < <(df --block-size=1M --output=size,used,avail "$
 imgs=$(loop_images "$STORAGE")
 img_mb=0
 while IFS=$'\t' read -r mnt _ alloc _; do [ -n "$mnt" ] && img_mb=$(( img_mb + alloc )); done <<< "$imgs"
+img_name=$(cut -f1 <<< "$imgs"); [ "$(grep -c . <<< "$imgs")" = 1 ] && img_name=${img_name##*/} || img_name="disk images"
+[ -n "$imgs" ] || img_name=""
+if [ -n "$COLOR" ]; then act() { python3 "$HERE/disk-activity.py" "$@"; }; else act() { NO_COLOR=1 python3 "$HERE/disk-activity.py" "$@"; }; fi
+B_ACT=$(act "${CMEM_SYSMON_LOGS:-$HOME/this-laptop/docs/memory/logs}" "$img_name")
 d_whole=$d_size; d_size=$(( d_size - img_mb )); d_used=$(( d_used - img_mb ))
-echo
 txt=$(awk -v s="$d_size" -v w="$d_whole" -v u="$d_used" -v a="$d_avail" -v i="$img_mb" 'BEGIN{
-  if (i > 0) printf "Laptop disk (%.0f GB, less %.0f GB of disk images counted on their own below)\n", w/1024, i/1024
+  if (i > 0) printf "Laptop disk (%.0f GB, less %.0f GB of disk images shown on their own)\n", w/1024, i/1024
   else printf "Laptop disk (%.0f GB)\n", w/1024
-  printf "  %-31s %5.1f GB used, %.1f GB free (%.0f%% free)\n", "laptop", u/1024, a/1024, 100*a/(u+a) }')
+  printf "  %-9s %5.1f GB used, %.1f GB free (%.0f%% free)\n", "laptop", u/1024, a/1024, 100*a/(u+a) }')
 if [ ! -s "$HIST" ]; then
-  echo "$txt"
-  echo "  (no per-container figures yet: the cdisk-scan timer writes them hourly."
-  echo "   Run one now: systemctl --user start cdisk-scan; not installed? see ~/ai-tooling/memwatch/CLAUDE.md)"
+  B_DISK="$txt"
+  NOTES+="  NOTE: no per-container disk figures yet: the cdisk-scan timer writes them hourly. Run one now: systemctl --user start"$'\n'
+  NOTES+="  cdisk-scan; not installed? see ~/ai-tooling/memwatch/CLAUDE.md"$'\n'
 else
   # The awk below ends with a "PIE <value:color>..." line: the slices for the pie beside these rows.
   txt+=$'\n'$(awk -F'\t' -v now="$(date +%s)" -v used="$d_used" -v avail="$d_avail" -v slots="$SLOTS_CSV" '
@@ -217,47 +237,56 @@ else
       }
       for (i = 1; i <= NR; i++) if (ts[i] == L && nm[i] !~ /^_|^checkout:|^image:/) order[++n] = nm[i]
       # Split what df said at the scan, not now: else everything written since lands in "everything else".
-      printf "  %-31s %+5.1f GB\n", "since the scan " int((now - L) / 60) " min ago", (used - v[L, "_used"]) / 1024
-      printf "  %-20s %9s %9s %9s %8s %8s\n", "at the scan, in GB", "inside", "checkout", "total", "1 h", "1 day"
+      printf "  %-9s %+5.1f GB since the scan %s ago\n", "change", (used - v[L, "_used"]) / 1024, (now - L < 5400) ? int((now - L) / 60) " min" : sprintf("%.0f h", (now - L) / 3600)
+      # The inside/checkout split only when a container has a checkout on this disk (none since the diagram moved to its image).
+      for (i = 1; i <= n; i++) if ((L, "checkout:" order[i]) in v) split_cols = 1
+      W = split_cols ? 47 : 29
+      if (split_cols) printf "  %-27s %9s %9s %9s %8s %8s\n", "at the scan, in GB", "inside", "checkout", "total", "1 h", "1 day"
+      else printf "  %-29s %9s %8s %8s\n", "at the scan, in GB", "total", "1 h", "1 day"
       for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)  # biggest first
         if (total(L, order[j]) > total(L, order[i])) { t = order[i]; order[i] = order[j]; order[j] = t }
       for (i = 1; i <= n; i++) {
         k = order[i]; c = "checkout:" k; a = total(L, k)
-        printf "%s%-20s %s %s %s %s %s\n", slice(a, (k in slot) ? slot[k] : 0), k, gb(v[L, k]), ((L, c) in v) ? gb(v[L, c]) : sprintf("%9s", "-"), gb(a), diff(h, a, total(h, k)), diff(d, a, total(d, k))
+        mid = split_cols ? sprintf("%-27s %s %s", k, gb(v[L, k]), ((L, c) in v) ? gb(v[L, c]) : sprintf("%9s", "-")) : k
+        printf "%s%-" W "s %s %s %s\n", slice(a, (k in slot) ? slot[k] : 0), mid, gb(a), diff(h, a, total(h, k)), diff(d, a, total(d, k))
       }
-      printf "%s%-40s %s %s %s\n", slice(v[L, "_images"], 6), "container images + unused old layers", gb(v[L, "_images"]), diff(h, v[L, "_images"], past(h, "_images")), diff(d, v[L, "_images"], past(d, "_images"))
+      printf "%s%-" W "s %s %s %s\n", slice(v[L, "_images"], 6), "container images, old layers", gb(v[L, "_images"]), diff(h, v[L, "_images"], past(h, "_images")), diff(d, v[L, "_images"], past(d, "_images"))
       a = rest(L)
-      printf "%s%-40s %s %s %s\n", slice(a, 7), "everything else (your files, system)", gb(a), diff(h, a, rest(h)), diff(d, a, rest(d))
-      printf "%s%-40s %s\n", slice(avail, "gray"), "free (now)", gb(avail)
+      printf "%s%-" W "s %s %s %s\n", slice(a, 7), "everything else (your files)", gb(a), diff(h, a, rest(h)), diff(d, a, rest(d))
+      printf "%s%-" W "s %s\n", slice(avail, "gray"), "free (now)", gb(avail)
       print "PIE" pie
     }
   ' "$HIST")
   read -ra pie_args <<< "$(sed -n 's/^PIE //p' <<< "$txt")"
-  grep -v '^PIE' <<< "$txt" | pie "${pie_args[@]}"
+  B_DISK=$(grep -v '^PIE' <<< "$txt" | pie "${pie_args[@]}")
 fi
 if (( d_avail * 10 < d_size )); then
-  echo "  NOTE: under 10% of the laptop disk is free. What to clean, biggest first: ~/this-laptop/docs/disk/CLAUDE.md"
+  NOTES+="  NOTE: under 10% of the laptop disk is free. What to clean, biggest first: ~/this-laptop/docs/disk/CLAUDE.md"$'\n'
 fi
 # Each image: its own size, use and free (live df, with a pie; used = the color of the container named like its folder),
 # and its change since the scans ~1 h / ~1 day ago. The scan skips hours when the disk is busy, so the label gives the
-# real age of the scan compared with. The NOTE stays outside the pie: too wide to fit beside it in a normal terminal.
-while IFS=$'\t' read -r mnt back _ isize iused iavail; do
+# real age of the scan compared with. The first one goes beside the laptop disk, any others under it in pairs.
+B_IMGS=()
+while IFS=$'\t' read -r mnt _ _ isize iused iavail; do
   [ -n "$mnt" ] || continue
-  echo
-  txt=$(awk -F'\t' -v m="$mnt" -v b="${back/#$HOME/\~}" -v s="$isize" -v u="$iused" -v a="$iavail" -v now="$(date +%s)" '
+  txt=$(awk -F'\t' -v m="$mnt" -v s="$isize" -v u="$iused" -v a="$iavail" -v now="$(date +%s)" '
     $2 == "image:" m { t[++n] = $1; v[$1] = $3 }
     function age(x,   mins) { mins = (now - x) / 60; return mins < 90 ? "1 h" : mins < 2640 ? sprintf("%.0f h", mins / 60) : sprintf("%.0f days", mins / 1440) }
-    function diff(x) { return x ? sprintf("%+.1f GB in %s", (u - v[x]) / 1024, age(x)) : "-" }
+    function diff(x) { return x ? sprintf("%+.0f GB in %s", (u - v[x]) / 1024, age(x)) : "-" }
     END {
       for (i = 1; i <= n; i++) { if (t[i] <= now - 3300 && t[i] > h) h = t[i]; if (t[i] <= now - 85000 && t[i] > d) d = t[i] }
       mm = m; sub("^" ENVIRON["HOME"], "~", mm)
-      printf "Disk image %s (%.0f GB, file %s)\n", mm, s / 1024, b
-      printf "@@1;%-18s %5.1f GB   (%.0f%%)\n", "used", u / 1024, 100 * u / (u + a)
-      printf "@@2;%-18s %5.1f GB   (%.0f%%)\n", "free (now)", a / 1024, 100 * a / (u + a)
-      printf "  %-18s %s%s\n", "change", diff(h), (d && d != h) ? ", " diff(d) : ""
+      printf "Disk image %s (%.0f GB)\n", mm, s / 1024
+      printf "@@1;%-11s %5.1f GB   (%.0f%%)\n", "used", u / 1024, 100 * u / (u + a)
+      printf "@@2;%-11s %5.1f GB   (%.0f%%)\n", "free (now)", a / 1024, 100 * a / (u + a)
+      printf "  %-11s %s%s\n", "change", diff(h), (d && d != h) ? ", " diff(d) : ""
     }' "$( [ -f "$HIST" ] && echo "$HIST" || echo /dev/null )")
-  pie "$iused:${SLOT[${mnt##*/}]:-7}" "$iavail:gray" <<< "$txt"
+  B_IMGS+=("$(pie "$iused:${SLOT[${mnt##*/}]:-7}" "$iavail:gray" <<< "$txt")")
   if (( iavail * 10 < isize )); then
-    echo "  NOTE: under 10% of this image is free. What fills it, and growing it: ~/this-laptop/docs/memory/diagram-fs-plan.md"
+    NOTES+="  NOTE: under 10% of ${mnt/#$HOME/\~}'s disk image is free. What fills it, and growing it: ~/this-laptop/docs/memory/diagram-fs-plan.md"$'\n'
   fi
 done <<< "$imgs"
+
+python3 "$HERE/beside.py" "$B_HOST" "$B_CONT" "$B_CPU" "$B_ACT" "$B_DISK" "${B_IMGS[@]}"
+[ -n "$NOTES" ] && printf '\n%s' "$NOTES"
+exit 0

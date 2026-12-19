@@ -1,0 +1,28 @@
+#!/bin/bash
+# Tests for cmem's layout helpers (beside.py, disk-activity.py) on made-up data. Run: ./test-cmem-layout.sh
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
+ok() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: got '$2', want '$3'"; bad=1; fi; }
+has() { if grep -q -- "$2" <<< "$3"; then echo "PASS $1"; else echo "FAIL $1: no '$2'"; bad=1; fi; }
+fake() {  # fake <read ms of the newest rows> <seconds ago of the newest row>: 12 min of rows, 10 s apart
+  python3 - "$T" "$1" "$2" <<'P'
+import sys,datetime as d
+T,ms,ago=sys.argv[1],float(sys.argv[2]),int(sys.argv[3]);now=d.datetime.now()-d.timedelta(seconds=ago);files={}
+for i in range(72,-1,-1):
+    t=now-d.timedelta(seconds=10*i);files.setdefault(t.date(),[]).append(f"{t:%H:%M:%S}\t10\t100\t400\t{ms if i<6 else 1}\t300")
+for day,r in files.items(): open(f"{T}/sysmon-{day}.tsv","w").write("time\tdisk_secs\tdisk_read_mb\tdisk_write_mb\tdisk_read_ms\timage_write_mb\n"+"\n".join(r)+"\n")
+P
+}
+export NO_COLOR=1
+fake 35 2; o=$(./disk-activity.py "$T" diagram)
+has "stall is named" "35 ms   STALLING" "$o"; has "write rate" "40 MB/s" "$o"; has "image share" "(diagram 75%)" "$o"
+ok "stall only at the right end" "$(grep 'read delay' <<< "$o" | grep -oE '▁+█+' | sed 's/▁//g' | wc -m)" "$([ 1 ] && echo 4)"
+fake 12 2; has "slow" "12 ms   slow" "$(./disk-activity.py "$T")"
+fake 1 300; has "stale log is said" "no recent figures" "$(./disk-activity.py "$T")"
+has "no log" "no recent figures" "$(./disk-activity.py "$T/none")"
+fake 35 2; ok "red in color" "$(NO_COLOR= ./disk-activity.py "$T" | grep -c '38;2;235;98;99')" 2
+ok "side by side" "$(COLUMNS=20 ./beside.py $'ab\nc' xy ff gg | head -1)" "ab   xy"
+ok "stacked when narrow" "$(COLUMNS=6 ./beside.py ab xy | paste -sd,)" "ab,,xy"
+ok "odd block alone" "$(COLUMNS=20 ./beside.py ab xy zz | paste -sd,)" "ab   xy,,zz"
+ok "color codes have no width" "$(COLUMNS=7 ./beside.py $'\e[31mab\e[0m' xy | wc -l)" 1
+exit $bad

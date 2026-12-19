@@ -8,7 +8,7 @@ The dev containers (started by `launch-container`, `host-scripts/launch-containe
 limit, the user-level `claude-containers.slice` (see the launcher's header for its numbers). These tools
 watch that slice. Files: `memwatch-events.sh` (producer, user service `memwatch`, unit `memwatch.service`
 here), `memlib.sh` (the shared "memory in use" measure), `memguard.py` (the kill), `cmem.sh` (on PATH as
-`cmem`; its pies are `pie.py`), `host-priority.sh` (a lower cap for a meeting, then back), `cdisk-scan.sh` (per-container disk sizes for `cmem`, user timer `cdisk-scan.timer`), and the consumer hook `hooks/memwatch-hook.sh` (installed by `hooks/install.sh`).
+`cmem`; its pies are `pie.py`, its columns `beside.py`, its disk graphs `disk-activity.py`), `host-priority.sh` (a lower cap for a meeting, then back), `cdisk-scan.sh` (per-container disk sizes for `cmem`, user timer `cdisk-scan.timer`), and the consumer hook `hooks/memwatch-hook.sh` (installed by `hooks/install.sh`).
 
 Install: `cp memwatch/memwatch.service ~/.config/systemd/user/ && systemctl --user daemon-reload &&
 systemctl --user enable --now memwatch`; for cmem's disk figures `cp memwatch/cdisk-scan.{service,timer}
@@ -55,7 +55,17 @@ Test without the real slice: a copy of `pacat` named `chrome` (`chrome --record 
 
 ## `cmem` pie charts (2026-12-18)
 
-Memory (containers + caches + unused = cap), CPU (containers + everything else + idle) and disk (containers, images,
+**Layout (2026-12-19):** two blocks to a row when the terminal is wide enough (Eli's window is 141x41; keep the widest line
+under that and the whole output under 41 lines), else one under the other: laptop RAM without the containers | containers'
+RAM; CPU | disk activity; laptop disk | disk image. `beside.py` does it; NOTE lines go under everything. Piped output is
+always one column, without color.
+
+**Disk activity** (`disk-activity.py`) graphs the last 10 minutes of writes, reads and read delay (ms per read; green < 10,
+yellow < 20, red from 20) plus the total written today, from the disk columns of this-laptop's `sysmon` log
+(`CMEM_SYSMON_LOGS`). Not a pie and not a "% of maximum": the drive has no fixed maximum (it has stalled at 10 MB/s), so the
+read delay is what shows a bottleneck. Test both: `./test-cmem-layout.sh`.
+
+Laptop RAM (in use + caches + free = all RAM less what the containers hold, same measure as `inuse`), memory (containers + caches + unused = cap), CPU (containers + everything else + idle) and disk (containers, images,
 everything else, free now), and each disk image (used + free now, live `df`; `~/l7r/diagram`, 2026-12-19) each get a pie at the left of their rows, under the section's first line; a `●` on a row
 marks its slice. `pie.py` draws them: cmem builds each section's text with `@@N;` markers (N = slice position) and passes
 the slices as `VALUE:COLOR` arguments. The pie is `▀` half blocks in 24-bit color (two square pixels per character), so
