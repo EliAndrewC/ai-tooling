@@ -42,6 +42,7 @@ const DRAFT_KEEP_DAYS = 14
 // Per-session state (one module instance per session)
 const S = {
   dir: null,
+  keys: "",        // the service's RAM file, in the socket folder containers share with the host
   compiled: [],
   configMtime: -1,
   lastConfigCheck: -Infinity,
@@ -214,6 +215,7 @@ export function register(on) {
   on("session.start", async ($, e, next) => {
     const home = await $.env.get("HOME")
     S.dir = (home || "") + "/.claude/voice-corrections"
+    S.keys = ((await $.env.get("XDG_RUNTIME_DIR")) || "/nonexistent") + "/cc-socks/voice-keys"
     S.debug = (await $.env.get("VOICE_CORRECTIONS_DEBUG")) === "1"
     await loadConfig($, await $.clock.now())
     try {
@@ -227,11 +229,16 @@ export function register(on) {
     return next(e)
   })
 
-  // Shift+Enter makes a new line (see shift-enter.mjs). The file is read right here, not on the 100 ms tick,
+  // Shift+Enter makes a new line (see shift-enter.mjs). The files are read right here, not on the 100 ms tick,
   // which is too coarse for a quick Shift+Enter. The test kit can't raise ui.key at the prompt: after changing
   // this, do the live test in ../../CLAUDE.md.
   on("ui.key", { component: "Prompt", key: "return" }, async ($, e, next) => {
-    const action = await enterAction(e.action, () => $.fs.read(S.dir + "/shift"))
+    const action = await enterAction(e.action, {
+      readKeys: () => $.fs.read(S.keys),
+      readShift: () => $.fs.read(S.dir + "/shift"),
+      now: () => $.clock.now(),
+      sleep: ms => $.clock.sleep(ms),
+    })
     return next(action === e.action ? e : { ...e, action })
   })
 

@@ -9,16 +9,18 @@ Type=simple
 User=@USER@
 Group=@GROUP@
 SupplementaryGroups=input
-ExecStart=/usr/bin/python3 -I /opt/voice-corrections/spacebar-watch.py --state @HOME@/.claude/voice-corrections/spacebar
+ExecStart=/usr/bin/python3 -I /opt/voice-corrections/spacebar-watch.py --state @HOME@/.claude/voice-corrections/spacebar --ram-dir /run/user/@UID@/cc-socks
 # A stale "Shift held" would stop Enter from submitting, so it goes whenever the service stops or crashes.
-ExecStopPost=/bin/rm -f @HOME@/.claude/voice-corrections/shift
+ExecStopPost=/bin/rm -f @HOME@/.claude/voice-corrections/shift /run/user/@UID@/cc-socks/voice-keys
 Restart=always
 RestartSec=2
 NoNewPrivileges=yes
 PrivateNetwork=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=@HOME@/.claude/voice-corrections
+# The RAM folder. Name /run/user/@UID@ itself: ProtectHome makes /run/user read-only and wins over /run/user here.
+# At boot it doesn't exist yet (hence the -); the one mounted at login is writable (tested 2026-12-19).
+ReadWritePaths=@HOME@/.claude/voice-corrections -/run/user/@UID@
 PrivateTmp=yes
 DevicePolicy=closed
 DeviceAllow=char-input r

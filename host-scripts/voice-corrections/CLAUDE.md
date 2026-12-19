@@ -15,7 +15,7 @@ before pressing Enter. If he presses Enter sooner, the same correction is applie
 | `mod/` | The Claude Code mod. `hooks/register.js` polls the prompt box every 100 ms (and autosaves unsent drafts, below), `hooks/corrector.mjs` applies the rules. Loaded in every session through `CLAUDE_CODE_PLUGIN_DIRS`: host from `~/.bash_aliases` (`docs/shell/bash_aliases`), containers from launch-container's `~/.bashrc` block (`/host-scripts/voice-corrections/mod`). |
 | `~/.claude/voice-corrections/corrections.json` | The rules, in order. Shared by host and containers through the `~/.claude` mount. Backed up to `corrections.json` here by the `voice-corrections-backup.path` user unit (`docs/claude-code/`). |
 | `voice-corrections` (on PATH; containers: `/host-scripts/voice-corrections/voice-corrections`) | Adds, removes, lists and checks rules, with a file lock and atomic writes. `--help` has the rule format. |
-| `spacebar-watch.py` + `.service`, installed by `fix-voice-corrections.sh` (Eli, sudo) | System service that publishes whether space is held to `~/.claude/voice-corrections/spacebar`: `0` while held, otherwise the epoch ms of the last release. Also whether Shift is held, to `shift` beside it (`1`/`0`). |
+| `spacebar-watch.py` + `.service`, installed by `fix-voice-corrections.sh` (Eli, sudo) | System service that publishes whether space is held to `~/.claude/voice-corrections/spacebar`: `0` while held, otherwise the epoch ms of the last release. Also whether Shift is held, to `shift` beside it (`1`/`0`), and, in RAM, whether Shift was held at the last Enter press: `/run/user/<uid>/cc-socks/voice-keys` ("Shift+Enter" below). |
 
 ## How it decides what to correct
 
@@ -26,7 +26,7 @@ before pressing Enter. If he presses Enter sooner, the same correction is applie
 - **Never mid-recording.** Eli pauses 10+ s with space held to think, so no timer can tell a pause from
   the end. Only the space-bar file can. Wayland gives apps no global key state, so the service reads
   `/dev/input` itself. It runs as eli with `input` as a supplementary group, so no other process gets
-  keyboard access, and it publishes only the space key and Shift. Don't replace it with "add eli to the `input`
+  keyboard access, and it publishes only the space key, Shift and Enter (when it was last pressed). Don't replace it with "add eli to the `input`
   group": that lets every process of his log every key.
 - **Typing a key** (not space) before a dictation's correction lands: after the dictated text (a
   paragraph break, more typing), the correction is applied first and the key lands on the corrected
@@ -43,12 +43,20 @@ before pressing Enter. If he presses Enter sooner, the same correction is applie
 ## Shift+Enter makes a new line
 
 GNOME Terminal (VTE 0.68) sends the same byte, `\r`, for Enter and Shift+Enter (measured 2026-12-16, also with
-modifyOtherKeys and the kitty protocol requested). So the mod's `ui.key` hook reads the service's `shift` file
-on each Enter at the prompt and, if Shift is held, runs `chat:newline` instead of `chat:submit`
-(`mod/hooks/shift-enter.mjs`). Same on the host and in containers.
+modifyOtherKeys and the kitty protocol requested). So on each Enter at the prompt the mod's `ui.key` hook asks the
+service's `voice-keys` file whether Shift was held **when that Enter was pressed**, and if so runs `chat:newline`
+instead of `chat:submit` (`mod/hooks/shift-enter.mjs`). Same on the host and in containers.
 
-- **It fails toward submitting:** no mod in the session, service stopped, or no answer within the engine's 50 ms.
-  The unit deletes `shift` when the service stops, so a crash with Shift down can't block submitting.
+- **Don't go back to "is Shift held now", or to a file on the SSD.** Both made Shift+Enter submit "sometimes" under
+  load (2026-12-19, measured for 2 min under diagram builds): 3% of the file writes took over 50 ms (worst 664; in
+  RAM 1.3), and sessions fell up to 0.9 s behind, so Shift was already up when they looked.
+- The file is in `cc-socks` because that is the one RAM folder containers share with the host. A container without it
+  (`CONTAINER_PEERS=0`) uses the SSD `shift` file, with the old weakness.
+- Unit sandbox: `ReadWritePaths` must name `/run/user/<uid>` itself; `ProtectHome` overrides `/run/user`.
+
+- **It fails toward submitting:** no mod in the session, service stopped, or no answer within the engine's 50 ms
+  (a session that stalls right then can still submit; nothing in the mod can extend that).
+  The unit deletes `shift` and `voice-keys` when the service stops, so a crash with Shift down can't block submitting.
 - **No "Shift was released a moment ago" window:** prompts end in `?` and `!`, and those would stop submitting.
 - **Always available:** Alt+Enter and Ctrl+J.
 - **Can't work, don't suggest:** a `shift+enter` entry in `keybindings.json`, `/terminal-setup`, tmux
@@ -97,7 +105,7 @@ think → feint). A wrong rewrite is worse than a missed one.
   budgeting works" plus a context line, and `voice-corrections list Rakugani` shows the rule.
 - Rules: `voice-corrections check`; `voice-corrections try "the Asawa Ishii third DOM technique"`.
 - Service: `fix-voice-corrections.sh --check` while holding space in another window shows `space: held`
-  (and `shift: held` for Shift).
+  (and `shift: held` for Shift; `key file:` gives the last Enter and whether it was with Shift).
 - Shift+Enter: in a new `claude`, on the host and in a container, type a word, Shift+Enter, another word: two
   lines in the box. Enter then submits. The test kit can't raise prompt keys, so do this after any change to
   the `ui.key` hook. Try a change in a copy of `mod/` first: running sessions load edits here at once.

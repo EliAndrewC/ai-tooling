@@ -249,10 +249,47 @@ test('draft: a failing write never stops a correction', async ($, on) => {
   expect(current(w)).toEqual([])                  // and the write really was refused
 })
 
-test('Enter makes a new line only while Shift is held at a prompt it would submit', async () => {
-  expect(await enterAction('chat:submit', async () => '1\n')).toBe('chat:newline')
-  expect(await enterAction('chat:submit', async () => '0\n')).toBe('chat:submit')
-  expect(await enterAction('chat:submit', async () => { throw new Error('ENOENT') })).toBe('chat:submit')
-  expect(await enterAction('autocomplete:accept', async () => '1\n')).toBe('autocomplete:accept')
-  expect(await enterAction(undefined, async () => '1\n')).toBe(undefined)
+// keys: what successive reads of the RAM file give (the last one repeats); shift: the SSD file.
+const T0 = 1_800_000_000_000
+let t = T0
+function io(keys: string[] | null, shift: string | null = null) {
+  let n = 0
+  return {
+    readKeys: async () => { if (!keys) throw new Error('ENOENT'); return keys[Math.min(n++, keys.length - 1)] + '\n' },
+    readShift: async () => { if (shift === null) throw new Error('ENOENT'); return shift + '\n' },
+    now: async () => t,
+    sleep: async () => {},
+  }
+}
+
+test('Enter goes by whether Shift was held when it was pressed, not by now', async () => {
+  t += 1000
+  expect(await enterAction('chat:submit', io([`0 ${t - 900} 1`]))).toBe('chat:newline')  // late: Shift is up again
+  t += 1000
+  expect(await enterAction('chat:submit', io([`1 ${t - 900} 0`]))).toBe('chat:submit')   // Shift went down afterwards
+})
+
+test('Enter waits a moment for its own record and never reuses an old one', async () => {
+  t += 1000
+  const used = `0 ${t} 1`
+  expect(await enterAction('chat:submit', io([used]))).toBe('chat:newline')
+  expect(await enterAction('chat:submit', io([used]))).toBe('chat:submit')
+  expect(await enterAction('chat:submit', io([used, `0 ${t + 5} 1`]))).toBe('chat:newline')
+  t += 60_000
+  expect(await enterAction('chat:submit', io([`0 ${t - 10_000} 1`]))).toBe('chat:submit')  // another window's, long ago
+  expect(await enterAction('chat:submit', io([`1 ${t - 10_000} 0`]))).toBe('chat:newline') // no record, Shift down now
+})
+
+test('Enter falls back to the SSD file, then to submitting', async () => {
+  for (const keys of [null, [''], ['junk']]) {
+    expect(await enterAction('chat:submit', io(keys, '1'))).toBe('chat:newline')
+    expect(await enterAction('chat:submit', io(keys, '0'))).toBe('chat:submit')
+    expect(await enterAction('chat:submit', io(keys))).toBe('chat:submit')
+  }
+})
+
+test('Enter in a menu keeps its meaning', async () => {
+  t += 1000
+  expect(await enterAction('autocomplete:accept', io([`1 ${t} 1`], '1'))).toBe('autocomplete:accept')
+  expect(await enterAction(undefined, io([`1 ${t} 1`], '1'))).toBe(undefined)
 })

@@ -11,8 +11,8 @@ service whether Shift is held and turns Shift+Enter into a new line.
 
 Security: the input devices are root:input. Rather than put Eli in the `input` group (every process of his
 could then log every key, passwords included), this one process runs as the installing user with `input` as a
-supplementary group (spacebar-watch.service), watches KEY_SPACE and the two Shift keys only, and publishes
-only those.
+supplementary group (spacebar-watch.service), watches KEY_SPACE, the two Shift keys and Enter only, and
+publishes only those.
 
 State file: ~/.claude/voice-corrections/spacebar (under ~/.claude so dev containers see it through their
 ~/.claude mount). Written atomically (temp + rename), only on a transition:
@@ -20,6 +20,14 @@ State file: ~/.claude/voice-corrections/spacebar (under ~/.claude so dev contain
     <epoch ms>         every keyboard's space is up; the time of the last release
 Beside it, `shift`: 1 while either Shift key is held on some keyboard, else 0. The unit removes it when the
 service stops, so a crash with Shift down can't leave every Enter making a new line.
+
+Key file, in RAM (2026-12-19): <--ram-dir>/voice-keys, one line "<shift 0|1> <enter ms> <enter shift 0|1>":
+whether Shift is held now, when Enter was last pressed (the kernel's timestamp), and whether Shift was held at
+that moment. The mod uses it for Shift+Enter, so neither a slow session (Shift already released when it gets to
+the key) nor a stalled SSD matters. Measured under diagram builds: 3% of writes to the files above took over
+50 ms, the worst 664 ms. Those are written by a thread, so a stall there never delays the RAM file. --ram-dir is
+Claude's socket folder, the one tmpfs folder containers share; it is never created here, and until a session
+makes it only the files above exist.
 The mod reads `spacebar` on every poll tick: "0" = recording may be in progress; a timestamp = released at that time.
 
 Keyboards: every /dev/input/event* whose key capabilities include KEY_SPACE (laptop keyboard, USB and
@@ -36,11 +44,13 @@ import os
 import select
 import struct
 import sys
+import threading
 import time
 
 EV_KEY = 1
 KEY_SPACE = 57
 SHIFT_KEYS = (42, 54)  # left, right
+ENTER_KEYS = (28, 96)  # main, keypad
 WATCHED = (KEY_SPACE, *SHIFT_KEYS)
 KEY_MAX = 0x2FF
 EVENT = struct.Struct("llHHi")  # struct input_event on 64-bit: timeval, type, code, value
@@ -71,8 +81,43 @@ def keys_down_now(fd):
     return {k for k in WATCHED if buf[k // 8] >> (k % 8) & 1}
 
 
+def write(path, value):
+    """Atomic: a reader sees the old line or the new one, never a partial one."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(value + "\n")
+    os.replace(tmp, path)
+
+
+class DiskWriter(threading.Thread):
+    """Writes files on the SSD without holding up the key loop. Only the newest value per file matters."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.todo = {}  # path -> value
+        self.cond = threading.Condition()
+
+    def put(self, path, value):
+        with self.cond:
+            self.todo.pop(path, None)
+            self.todo[path] = value
+            self.cond.notify()
+
+    def run(self):
+        while True:
+            with self.cond:
+                while not self.todo:
+                    self.cond.wait()
+                path = next(iter(self.todo))
+                value = self.todo.pop(path)
+            try:
+                write(path, value)
+            except OSError as e:
+                print(f"can't write {path}: {e}", file=sys.stderr, flush=True)
+
+
 class Watcher:
-    def __init__(self, state_path, verbose=False):
+    def __init__(self, state_path, ram_dir=None, verbose=False):
         self.state_path = state_path
         self.verbose = verbose
         self.devices = {}  # path -> fd
@@ -80,6 +125,11 @@ class Watcher:
         self.published = None
         self.shift_path = os.path.join(os.path.dirname(state_path), "shift")
         self.shift_published = None
+        self.ram_path = os.path.join(ram_dir, "voice-keys") if ram_dir else None
+        self.ram_published = None
+        self.enter = (0, 0)  # ms of the last Enter press, and whether Shift was held then
+        self.disk = DiskWriter()
+        self.disk.start()
 
     def log(self, msg):
         if self.verbose:
@@ -106,21 +156,31 @@ class Watcher:
         self.down = {(p, k) for p, k in self.down if p != path}
         self.log(f"dropped {path}")
 
-    @staticmethod
-    def write(path, value):
-        tmp = path + ".tmp"
-        with open(tmp, "w") as f:
-            f.write(value + "\n")
-        os.replace(tmp, path)
+    def shift_held(self):
+        return int(any(k in SHIFT_KEYS for _, k in self.down))
 
     def publish(self):
+        self.publish_ram()  # first: Shift+Enter waits on it
         self.publish_shift()
         self.publish_space()
 
+    def publish_ram(self):
+        if not self.ram_path:
+            return
+        value = f"{self.shift_held()} {self.enter[0]} {self.enter[1]}"
+        if value == self.ram_published:
+            return
+        try:
+            write(self.ram_path, value)
+        except OSError as e:  # no session has made the folder yet, or the login session is gone
+            self.log(f"can't write {self.ram_path}: {e}")
+            return
+        self.ram_published = value
+
     def publish_shift(self):
-        value = "1" if any(k in SHIFT_KEYS for _, k in self.down) else "0"
+        value = str(self.shift_held())
         if value != self.shift_published:
-            self.write(self.shift_path, value)
+            self.disk.put(self.shift_path, value)
             self.shift_published = value
             self.log(f"shift {value}")
 
@@ -132,7 +192,7 @@ class Watcher:
             value = str(int(time.time() * 1000))
         if value == self.published:
             return
-        self.write(self.state_path, value)
+        self.disk.put(self.state_path, value)
         self.published = value
         self.log(f"published {value}")
 
@@ -149,12 +209,14 @@ class Watcher:
             self.drop(path)
             return
         for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
-            _, _, etype, code, value = EVENT.unpack_from(data, off)
+            sec, usec, etype, code, value = EVENT.unpack_from(data, off)
             if etype == EV_KEY and code in WATCHED:
                 if value == 0:
                     self.down.discard((path, code))
                 else:  # 1 press, 2 autorepeat
                     self.down.add((path, code))
+            elif etype == EV_KEY and code in ENTER_KEYS and value:  # events come in order, so Shift is as of this press
+                self.enter = (sec * 1000 + usec // 1000, self.shift_held())
 
     def run(self):
         os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
@@ -177,9 +239,10 @@ class Watcher:
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--state", default=os.path.expanduser("~/.claude/voice-corrections/spacebar"))
+    ap.add_argument("--ram-dir", help="existing tmpfs folder for the voice-keys file")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
-    Watcher(args.state, args.verbose).run()
+    Watcher(args.state, args.ram_dir, args.verbose).run()
 
 
 if __name__ == "__main__":

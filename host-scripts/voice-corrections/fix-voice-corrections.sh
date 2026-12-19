@@ -20,6 +20,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 STATE_DIR="$HOME/.claude/voice-corrections"
 UNIT=spacebar-watch.service
+KEYS="/run/user/$(id -u)/cc-socks/voice-keys"
 
 [ "$(id -u)" -eq 0 ] && { echo "Run this as your normal user, not root." >&2; exit 1; }
 
@@ -36,6 +37,12 @@ check() {
     0) echo "shift: up" ;;
     *) echo "shift: state file missing, so Shift+Enter submits (re-run fix-voice-corrections.sh)" ;;
   esac
+  if read -r _ ms held 2>/dev/null < "$KEYS"; then
+    if [ "$ms" = 0 ]; then echo "key file: ok, no Enter seen since the service started"
+    else echo "key file: last Enter $(date -d "@$((ms / 1000))" '+%F %T'), $([ "$held" = 1 ] && echo "with Shift" || echo "without Shift")"; fi
+  else
+    echo "key file: missing ($KEYS), so a quick Shift+Enter can submit; it is written on the next Shift or Enter once a Claude session has made the folder"
+  fi
 }
 
 case "${1:-}" in
@@ -46,7 +53,7 @@ case "${1:-}" in
     sudo rm -f "/etc/systemd/system/$UNIT"
     sudo rm -rf /opt/voice-corrections
     sudo systemctl daemon-reload
-    rm -f "$STATE_DIR/spacebar" "$STATE_DIR/shift"
+    rm -f "$STATE_DIR/spacebar" "$STATE_DIR/shift" "$KEYS"
     echo "Removed. The mod falls back to correcting on submit only, and Shift+Enter submits."
     exit 0 ;;
   "") ;;
@@ -57,9 +64,9 @@ sudo -v
 mkdir -p "$STATE_DIR"
 sudo install -d -m 755 -o root -g root /opt/voice-corrections
 sudo install -m 644 -o root -g root "$HERE/spacebar-watch.py" /opt/voice-corrections/spacebar-watch.py
-# The unit is a template: @USER@/@GROUP@/@HOME@ become whoever runs this script.
+# The unit is a template: @USER@/@GROUP@/@UID@/@HOME@ become whoever runs this script.
 rendered="$(mktemp)"
-sed -e "s#@USER@#$(id -un)#g" -e "s#@GROUP@#$(id -gn)#g" -e "s#@HOME@#$HOME#g" "$HERE/$UNIT" >"$rendered"
+sed -e "s#@USER@#$(id -un)#g" -e "s#@GROUP@#$(id -gn)#g" -e "s#@UID@#$(id -u)#g" -e "s#@HOME@#$HOME#g" "$HERE/$UNIT" >"$rendered"
 sudo install -m 644 -o root -g root "$rendered" "/etc/systemd/system/$UNIT"
 rm -f "$rendered"
 sudo systemctl daemon-reload
