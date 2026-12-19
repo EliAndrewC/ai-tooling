@@ -110,7 +110,7 @@ if [ -n "$cap" ]; then
 else
   add "Claude containers: no cap set, %s\n" "$(claudes "$SLICE")"
 fi
-add "  %-20s %s GB\n" "in use" "$(gb "$used")"
+add "  %-16s %s GB\n" "in use" "$(gb "$used")"
 for d in "$SLICE"/libpod-*.scope; do
   [ -d "$d" ] || continue
   case "$d" in */libpod-conmon-*) continue ;; esac
@@ -120,17 +120,17 @@ for d in "$SLICE"/libpod-*.scope; do
   add "  @@%s;%-12s(%s GB, %s)\n" "${#pie_args[@]}" "$n" "$(gb "$m" | tr -d ' ')" "$(claudes "$d")"
 done
 pie_args+=("$cache:light")
-add "@@%s;%-20s %s GB   (freed when needed)\n" "${#pie_args[@]}" "+ caches" "$(gb "$cache")"
+add "@@%s;%-16s %s GB\n" "${#pie_args[@]}" "+ caches" "$(gb "$cache")"
 if [ -n "$cap" ]; then
   # Round in/cache to 0.1 GB first and derive unused from them, so the printed column adds up.
   unused=$(( ($(t "$cap") - $(t "$used") - $(t "$cache")) * 107374182 )); (( unused < 0 )) && unused=0
   pie_args+=("$unused:gray")
-  add "@@%s;%-20s %s GB\n" "${#pie_args[@]}" "+ unused" "$(gb "$unused")"
-  add "  %-20s %s GB\n" "= cap" "$(gb "$cap")"
+  add "@@%s;%-16s %s GB\n" "${#pie_args[@]}" "+ unused" "$(gb "$unused")"
+  add "  %-16s %s GB\n" "= cap" "$(gb "$cap")"
 fi
 if [ -n "$cap" ]; then
   warn_left=$(( cap - WARN_BELOW - used )); (( warn_left < 0 )) && warn_left=0
-  add "  %-20s %s GB   (%s to warning)\n" "AVAILABLE" "$(gb $(( unused + $(t "$cache") * 107374182 )))" "$(gb "$warn_left" | tr -d ' ')"
+  add "  %-16s %s GB   (%s to warning)\n" "AVAILABLE" "$(gb $(( unused + $(t "$cache") * 107374182 )))" "$(gb "$warn_left" | tr -d ' ')"
 fi
 B_CONT=$(printf '%s' "$txt" | pie "${pie_args[@]}")
 
