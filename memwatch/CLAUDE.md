@@ -60,10 +60,12 @@ under that and the whole output under 41 lines), else one under the other: lapto
 RAM; CPU | disk activity; laptop disk | disk image. `beside.py` does it; NOTE lines go under everything. Piped output is
 always one column, without color.
 
-**Disk activity** (`disk-activity.py`) graphs the last 10 minutes of writes, reads and read delay (ms per read; green < 10,
-yellow < 20, red from 20) plus the total written today, from the disk columns of this-laptop's `sysmon` log
+**Disk activity** (`disk-activity.py`) graphs the last 10 minutes of writes, reads and four delays (ms per read and
+per write, for the whole drive and for the diagram image alone; reads: green < 10, yellow < 20, red from 20; writes: 50 / 100,
+a guess, since programs rarely wait for writes) plus the total written today, from the disk columns of this-laptop's `sysmon` log
 (`CMEM_SYSMON_LOGS`). Not a pie and not a "% of maximum": the drive has no fixed maximum (it has stalled at 10 MB/s), so the
-read delay is what shows a bottleneck. Test both: `./test-cmem-layout.sh`.
+read delay is what shows a bottleneck. "drive" is everything, the image included: the kernel has no delay figure for the desktop
+alone, so its share shows as "desktop + apps" waiting for disk. "diagram" slow with "drive" fast = the image's own queue. Test both: `./test-cmem-layout.sh`.
 
 **Notes and warnings (Eli, 2026-12-19):** orange NOTE = could become a problem, red WARNING = is one now, warnings first. Don't
 call a possible limit the limit. RAM: NOTE when the laptop has less available than the containers' cap lets them take;

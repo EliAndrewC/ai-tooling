@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
-"""disk-activity.py: cmem's "Disk activity" block: graphs of the last 10 minutes of writes, reads and read delay.
+"""disk-activity.py: cmem's "Disk activity" block: graphs of the last 10 minutes of writes, reads and their delays.
 
   disk-activity.py LOGDIR [IMAGE_NAME]
 
-Reads the disk columns sysmon.sh writes (~/this-laptop/docs/memory/logs/sysmon-DATE.tsv, a row every ~10-20 s). Read delay is
-the row that tells whether the disk is the bottleneck: the drive has no fixed maximum MB/s (it has stalled at 10 MB/s), so a
-share of one would look fine in a stall. Green under 10 ms, yellow under 20, red from 20 (the level the 2026-12-18 stalls were
-measured by). Each graph is scaled to its own peak, but never below FLOOR, so an idle disk looks idle.
-IMAGE_NAME: the loop-mounted image's share of the writes is shown under that name. NO_COLOR: no colors.
+Reads the disk columns sysmon.sh writes (~/this-laptop/docs/memory/logs/sysmon-DATE.tsv, a row every ~10-20 s). The delays
+tell whether the disk is the bottleneck: the drive has no fixed maximum MB/s (it has stalled at 10 MB/s), so a share of one
+would look fine in a stall. Delay = average ms per read or write, for the whole drive (everything on the laptop, the image
+included; the kernel keeps no figure for the desktop alone) and for the loop-mounted image alone (IMAGE_NAME: the diagram
+container's partition: its own queue plus the drive). Levels, green/yellow/red: LEVELS below. Reads: 20 ms is the level the
+2026-12-18 stalls were measured by. Writes: a GUESS, higher because programs rarely wait for a write (it goes to RAM first);
+on 2026-12-19 under normal build load the drive's were 1-8 ms, the image's 4-23 ms.
+Graphs are scaled to their own peak, but never below FLOOR / the red level, so an idle disk looks idle. NO_COLOR: no colors.
 """
 import datetime as dt, os, sys
 
 MINUTES, CELLS, ROWS = 10, 25, 2
 BARS = " ▁▂▃▄▅▆▇█"
-FLOOR = {"write": 50.0, "read": 50.0, "delay": 20.0}
+FLOOR = 50.0  # MB/s
+LEVELS = {"read": (10, 20), "write": (50, 100)}  # ms: slow from, stall from
 COLS = ("disk_secs", "disk_read_mb", "disk_write_mb", "disk_read_ms", "image_write_mb")
+LATER = ("disk_write_ms", "image_read_ms", "image_write_ms")  # rows before 2026-12-19 afternoon lack them
 BLUE, TEAL, GREEN, YELLOW, RED = "#338ced", "#00a888", "#0aac23", "#d28e05", "#eb6263"
 
 
@@ -25,7 +30,8 @@ def paint(s, h):
 
 
 def load(path, day):
-    """[(when, secs, read MB, write MB, read ms, image MB)] of one day's log; rows without disk figures left out."""
+    """[(when, secs, read MB, write MB, read ms, image MB, write ms, image read ms, image write ms)] of one day's log; rows
+    without disk figures left out, None for a figure an older row lacks."""
     try:
         lines = open(path, errors="replace").read().split("\n")
     except OSError:
@@ -34,6 +40,7 @@ def load(path, day):
     if any(c not in head for c in COLS):
         return []
     at, out = [head.index(c) for c in COLS], []
+    later = [head.index(c) if c in head else len(head) for c in LATER]
     for l in lines[1:]:
         f = l.split("\t")
         try:
@@ -42,24 +49,25 @@ def load(path, day):
         except (ValueError, IndexError):
             continue
         if v[0] > 0:
-            out.append((t, *v))
+            out.append((t, *v, *(float(f[i]) if i < len(f) and f[i] else None for i in later)))
     return out
 
 
-def ms_color(ms):
-    return GREEN if ms < 10 else YELLOW if ms < 20 else RED
+def level(ms, kind):
+    slow, stall = LEVELS[kind]
+    return ("good", GREEN) if ms < slow else ("slow", YELLOW) if ms < stall else ("STALL", RED)
 
 
-def graph(vals, top, color):
-    """ROWS lines of bars, newest at the right; None (no figures) is blank, anything else at least the lowest bar."""
+def graph(vals, top, color, rows=ROWS):
+    """`rows` lines of bars, newest at the right; None (no figures) is blank, anything else at least the lowest bar."""
     out = []
-    for row in range(ROWS - 1, -1, -1):
+    for row in range(rows - 1, -1, -1):
         s = ""
         for v in vals:
             if v is None:
                 s += " "
                 continue
-            h = max(1, round(min(v / top, 1) * ROWS * 8)) - row * 8
+            h = max(1, round(min(v / top, 1) * rows * 8)) - row * 8
             s += paint(BARS[max(0, min(8, h))], color(v))
         out.append(s)
     return out
@@ -88,24 +96,32 @@ def main(logdir, image=""):
             cells[i] = [cells[i - 1][-1]]
     rate = lambda c, i: sum(r[i] for r in c) / sum(r[1] for r in c) if c else None
     last = recent[-1]
-    show = [
-        ("writes", [rate(c, 3) for c in cells], "write", lambda v: BLUE, f"{last[3] / last[1]:4.0f} MB/s", "MB/s"),
-        ("reads", [rate(c, 2) for c in cells], "read", lambda v: TEAL, f"{last[2] / last[1]:4.0f} MB/s", "MB/s"),
-        # the worst sample of each cell: an average would hide a short stall
-        ("read delay", [max((r[4] for r in c), default=None) for c in cells], "delay", ms_color,
-         f"{last[4]:4.0f} ms   " + paint(*(("good", GREEN) if last[4] < 10 else ("slow", YELLOW) if last[4] < 20 else ("STALLING", RED))), "ms"),
-    ]
-    for name, vals, kind, color, text, unit in show:
+    for name, i, color in (("writes", 3, BLUE), ("reads", 2, TEAL)):
+        vals = [rate(c, i) for c in cells]
         peak = max(v for v in vals if v is not None)
-        a, b = graph(vals, max(peak, FLOOR[kind]), color)
-        print(f"  {'':10} {a}  peak {peak:.0f} {unit}")
-        print(f"  {name:10} {b}  {text}")
+        a, b = graph(vals, max(peak, FLOOR), lambda v: color)
+        print(f"  {'':13} {a}  peak {peak:.0f} MB/s")
+        print(f"  {name:13} {b} {last[i] / last[1]:4.0f} MB/s")
+    print("  delay per read or write; worst of the 10 min in ( )")
+    ms = lambda v: f"{v:.1f}" if v < 9.95 else f"{v:.0f}"
+    rows = [("read", "drive", 4), ("read", image, 7), ("write", "drive", 6), ("write", image, 8)]
+    for kind, where, i in rows:
+        # the worst sample of each cell: an average would hide a short stall
+        vals = [max((r[i] for r in c if r[i] is not None), default=None) for c in cells]
+        if not where or last[i] is None or all(v is None for v in vals):
+            continue
+        peak = max(v for v in vals if v is not None)
+        g = graph(vals, max(peak, LEVELS[kind][1]), lambda v: level(v, kind)[1], 1)[0]
+        word, color = level(last[i], kind)
+        pworst = level(peak, kind)
+        worst = paint(f"({ms(peak)})", pworst[1]) if pworst[0] != "good" else f"({ms(peak)})"
+        print(f"  {kind + ' ' + where:13} {g} {ms(last[i]):>4} ms {paint(word, color)}{' ' * (5 - len(word))} {worst}")
     if today:
         first, total, img = today[0][0], sum(r[3] for r in today), sum(r[5] for r in today)
         since = "today" if first.hour == 0 and first.minute < 5 else f"since {first:%-I:%M %p}"
         size = f"{total / 1e6:.2f} TB" if total >= 1e6 else f"{total / 1e3:.0f} GB"
         share = f"   ({image} {100 * min(img / total, 1):.0f}%)" if image and total > 0 else ""
-        print(f"  {'written':10} {size} {since}{share}")
+        print(f"  {'written':13} {size} {since}{share}")
 
 
 if __name__ == "__main__":
