@@ -56,11 +56,11 @@ Test without the real slice: a copy of `pacat` named `chrome` (`chrome --record 
 ## `cmem` pie charts (2026-12-18)
 
 Memory (containers + caches + unused = cap), CPU (containers + everything else + idle) and disk (containers, images,
-everything else, free now) each get a pie at the left of their rows, under the section's first line; a `●` on a row
+everything else, free now), and each disk image (used + free now, live `df`; `~/l7r/diagram`, 2026-12-19) each get a pie at the left of their rows, under the section's first line; a `●` on a row
 marks its slice. `pie.py` draws them: cmem builds each section's text with `@@N;` markers (N = slice position) and passes
 the slices as `VALUE:COLOR` arguments. The pie is `▀` half blocks in 24-bit color (two square pixels per character), so
 it comes out round; VTE 0.68 has no sixel, so real images aren't an option. Colors: each container keeps one palette
-slot (1-5, alphabetical over running containers and the last disk scan) in all three pies, 6 = container images,
+slot (1-5, alphabetical over running containers and the last disk scan) in every pie (an image's used slice takes the color of the container named like its folder), 6 = container images,
 7 = everything else, gray = unused/free/idle, tan = caches. No pies (and the markers turn into plain indentation) when
 stdout isn't a terminal, with `NO_COLOR=1`, with `cmem --no-pie`, or when a section doesn't fit beside its pie (the width
 ignores a trailing `   (note)`). Test: `cmem | grep -c $'\e'` is 0; `COLUMNS=130 script -qc cmem /dev/null | grep -c
@@ -97,7 +97,8 @@ Podman's `--format` turns tabs into spaces: keep `|` as the separator.
 (`~/.local/share/diagram.img`) loop-mounted on the laptop disk (this-laptop `docs/memory/diagram-fs-plan.md`). `loop_images`
 in `memlib.sh` finds every writable loop device whose backing file is on the storage filesystem and is mounted (snaps are
 read-only and skipped). `cmem` takes those files out of the laptop disk's size and use ("Laptop disk (461 GB, less 300 GB of
-disk images…)"), and prints each image as its own block: used, free, % free, and its change over ~1 h / ~1 day.
+disk images…)"), and prints each image as its own block with its own pie: used, free, and its change since the scans ~1 h / ~1 day ago,
+labelled with their real age ("in 8 h": the hourly scan skips while the disk is busy).
 `cdisk-scan` matches it: a checkout on another filesystem is not listed (it's on the image, not the laptop disk), `_used` is
 `df` less the image files, and each image's use is stored as `image:<mountpoint>`. Don't fold the image back into the laptop
 figures: its fixed 300 GB says nothing about what fills the disk, and it pushed "everything else" to 337 GB. The history was

@@ -13,7 +13,7 @@
 #   cmem --watch [SECS]    refresh every SECS s (default 10; -w works too), Ctrl-C to stop.
 #                          The terminal's title is "cmem" meanwhile and goes back afterwards.
 #   cmem --no-pie ...      without the pie charts (also NO_COLOR=1, or when output isn't a terminal)
-# Pie charts: memory, CPU and disk each get one at the left of their rows (pie.py); a ● on a row is its slice.
+# Pie charts: memory, CPU, disk and each disk image (~/l7r/diagram) get one at the left of their rows (pie.py); a ● on a row is its slice.
 set -u
 [ "${1:-}" = "--no-pie" ] && { export CMEM_NO_PIE=1; shift; }
 if [ "${1:-}" = "-w" ] || [ "${1:-}" = "--watch" ]; then
@@ -238,19 +238,26 @@ fi
 if (( d_avail * 10 < d_size )); then
   echo "  NOTE: under 10% of the laptop disk is free. What to clean, biggest first: ~/this-laptop/docs/disk/CLAUDE.md"
 fi
-# Each image: its own size, use and free, and its change since the scans ~1 h / ~1 day ago.
+# Each image: its own size, use and free (live df, with a pie; used = the color of the container named like its folder),
+# and its change since the scans ~1 h / ~1 day ago. The scan skips hours when the disk is busy, so the label gives the
+# real age of the scan compared with. The NOTE stays outside the pie: too wide to fit beside it in a normal terminal.
 while IFS=$'\t' read -r mnt back _ isize iused iavail; do
   [ -n "$mnt" ] || continue
   echo
-  awk -F'\t' -v m="$mnt" -v b="${back/#$HOME/\~}" -v s="$isize" -v u="$iused" -v a="$iavail" -v now="$(date +%s)" '
-    $2 == "image:" m { t[++n] = $1; v[$1] = $3; if ($1 > L) L = $1 }
-    function diff(x) { return x ? sprintf("%+.1f GB", (u - v[x]) / 1024) : "-" }
+  txt=$(awk -F'\t' -v m="$mnt" -v b="${back/#$HOME/\~}" -v s="$isize" -v u="$iused" -v a="$iavail" -v now="$(date +%s)" '
+    $2 == "image:" m { t[++n] = $1; v[$1] = $3 }
+    function age(x,   mins) { mins = (now - x) / 60; return mins < 90 ? "1 h" : mins < 2640 ? sprintf("%.0f h", mins / 60) : sprintf("%.0f days", mins / 1440) }
+    function diff(x) { return x ? sprintf("%+.1f GB in %s", (u - v[x]) / 1024, age(x)) : "-" }
     END {
       for (i = 1; i <= n; i++) { if (t[i] <= now - 3300 && t[i] > h) h = t[i]; if (t[i] <= now - 85000 && t[i] > d) d = t[i] }
       mm = m; sub("^" ENVIRON["HOME"], "~", mm)
       printf "Disk image %s (%.0f GB, file %s)\n", mm, s / 1024, b
-      printf "  %-31s %5.1f GB used, %.1f GB free (%.0f%% free)\n", "in use", u / 1024, a / 1024, 100 * a / (u + a)
-      printf "  %-31s %s in 1 h, %s in 1 day\n", "change", diff(h), diff(d)
-      if (a * 10 < s) print "  NOTE: under 10% of this image is free. It can grow while mounted: ~/this-laptop/docs/memory/diagram-fs-plan.md"
-    }' "$( [ -f "$HIST" ] && echo "$HIST" || echo /dev/null )"
+      printf "@@1;%-18s %5.1f GB   (%.0f%%)\n", "used", u / 1024, 100 * u / (u + a)
+      printf "@@2;%-18s %5.1f GB   (%.0f%%)\n", "free (now)", a / 1024, 100 * a / (u + a)
+      printf "  %-18s %s%s\n", "change", diff(h), (d && d != h) ? ", " diff(d) : ""
+    }' "$( [ -f "$HIST" ] && echo "$HIST" || echo /dev/null )")
+  pie "$iused:${SLOT[${mnt##*/}]:-7}" "$iavail:gray" <<< "$txt"
+  if (( iavail * 10 < isize )); then
+    echo "  NOTE: under 10% of this image is free. What fills it, and growing it: ~/this-laptop/docs/memory/diagram-fs-plan.md"
+  fi
 done <<< "$imgs"
