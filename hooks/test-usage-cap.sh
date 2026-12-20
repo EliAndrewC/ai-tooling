@@ -111,7 +111,7 @@ sread e1 eli 89 >/dev/null; sread e2 eli 89 >/dev/null
 check "under default 90: silent" '^$' "$(spost e1)"
 sread e1 eli 90 >/dev/null; sread e2 eli 90.5 >/dev/null
 check "at 90: wind-down" "WEEKLY SOFT CAP REACHED on Eli's account: 7-day usage 90% >= soft cap 90%" "$(spost e1)"
-check "wind-down says save, don't finish" 'Do NOT try to finish the task.*commit the work locally.*branch' "$(spost e2)"
+check "wind-down says save, don't finish" 'Do NOT try to finish a long task.*request Eli sent himself counts.*commit the work locally.*branch' "$(spost e2)"
 check "wind-down once" '^$' "$(sread e1 eli 92 >/dev/null; spost e1)"
 check "alex's session unaffected by eli's cap" '^$' "$(spost jm)"
 check "subagent gets no wind-down" '^$' "$(sread e3 eli 92 >/dev/null; printf '{"session_id":"e3","agent_id":"a","tool_name":"Read"}' | python3 "$TOOL" hook post)"

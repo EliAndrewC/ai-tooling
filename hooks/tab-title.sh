@@ -265,8 +265,27 @@ if not me.get("tmux") and me.get("jobId"):
     if tab is None:
         sys.exit(0)  # a background job no tab has parked: no tab to title
 tty = ""
-if tab.get("tmux"):
+pane = ""
+if me.get("jobId"):
+    # `claude attach <job>` in another tmux pane shows the job there, and that attach client has no registry entry of
+    # its own: title ITS pane, not the pane the job was parked from (GM, 2026-12-20: the reattached diagram tab kept the bash title
+    # "agent:/diagram" while the titles went to the old pane).
+    for p in os.listdir(os.environ.get("TAB_TITLE_PROC", "/proc")):
+        try:
+            base = os.path.join(os.environ.get("TAB_TITLE_PROC", "/proc"), p)
+            argv = open(base + "/cmdline", "rb").read().split(b"\0")
+            argv = [x.decode(errors="replace") for x in argv if x]
+            if "attach" not in argv or argv[argv.index("attach") + 1:argv.index("attach") + 2] != [me["jobId"]]:
+                continue
+            env = dict(x.split("=", 1) for x in open(base + "/environ", "rb").read().decode(errors="replace").split("\0") if "=" in x)
+            if env.get("TMUX_PANE"):
+                pane = env["TMUX_PANE"]
+                break
+        except (OSError, ValueError, IndexError):
+            continue
+if not pane and tab.get("tmux"):
     pane = tab["tmux"].rsplit(".", 1)[-1]
+if pane:
     tty = subprocess.run(["tmux", "display", "-p", "-t", pane, "#{pane_tty}"], capture_output=True, text=True).stdout.strip()
 elif tab is me:
     try:

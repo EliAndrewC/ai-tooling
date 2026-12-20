@@ -483,7 +483,9 @@ def _soft_cap_note(sid):
     who = f"{acct['name']}'s account" if acct.get("name") else "this account"
     return (
         f"WEEKLY SOFT CAP REACHED on {who}: 7-day usage {_fmt_pct(pct)} >= soft cap {cap:g}%. Wind down now. Do NOT "
-        "try to finish the task - it may be long. Finish only the step you are in the middle of, then make sure "
+        "try to finish a long task. Finish only the step you are in the middle of. A request Eli sent himself counts as "
+        "that step: do just what he asked, then stop (he is told the cap fired, so asking again means he wants it done). "
+        "Make sure "
         "nothing is lost: commit the work locally; push it to a branch if this project uses a remote (a work-in-progress "
         "branch, not main, unless the project's own rules say otherwise); write down where you stopped and what comes "
         "next (the project's task notes or issue, and your final message). Let subagents already running finish and "
