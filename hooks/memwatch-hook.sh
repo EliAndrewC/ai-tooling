@@ -118,6 +118,24 @@ if mode == "deliver":
 # mode == wait (Stop, asyncRewake)
 if not (inp.get("background_tasks") or inp.get("session_crons")):
     sys.exit(0)
+# A print-mode session (claude -p: a headless helper or builder) can never be woken, and a waiter here kept its
+# process alive after its last reply (diagram, 2026-12-21: a close-out helper hung 40 minutes). Find the claude
+# ancestor and leave at once if it was started with -p / --print.
+def _printmode():
+    pid = os.getppid()
+    for _ in range(8):
+        try:
+            argv = open("/proc/%d/cmdline" % pid, "rb").read().split(b"\0")
+            if any(os.path.basename(a) == b"claude" or b"/claude/versions/" in a for a in argv[:2]):
+                return b"-p" in argv or b"--print" in argv
+            pid = int(open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return False
+        if pid <= 1:
+            return False
+    return False
+if _printmode():
+    sys.exit(0)
 try:
     os.makedirs(os.path.join(mw, "wait"), exist_ok=True)
     token = os.path.join(mw, "wait", sid)

@@ -18,8 +18,8 @@ window is gone, 2026-11). `statusline` is that script: it prints the line and sa
 it is logged in as (whose login token it holds - see _account; a container's .volume-overrides replace it), to
 `latest-<session>.json`. Hooks read ONLY that file: the percentage is the session's own (true for whatever token it
 bills), and the account only picks which cap applies. Never fall back to another session's reading - a session at
-21% once read another account's 88% (2026-10-10). Known limit: a host session still on the old token right after a
-/login switch is labelled with the new account at its next redraw; only the cap NUMBER can be wrong for it. A reading
+21% once read another account's 88% (2026-10-10). A session still on the old token after a /login elsewhere keeps its
+own account (_reading_account, 2026-12-20: Eli's 77% was filed under the other account every other redraw). A reading
 updates when the status line redraws (after each message, and every `statusLine.refreshInterval` seconds - 15, set
 2026-11-24 for the page-session segment, `_pages`); a redraw while idle carries the same reading, and idle spends nothing.
 
@@ -233,15 +233,65 @@ def _fmt_pct(v):
 # ---------------------------------------------------------------- status line
 
 
+def _window_of(uuid):
+    """The account's live 7-day reset time from its own last reading (account-<uuid>.json), or None (none, or reset)."""
+    r = _load(_sid_file("account", uuid)) if uuid else None
+    resets = (r or {}).get("seven_day_resets_at")
+    return resets if isinstance(resets, (int, float)) and resets > time.time() else None
+
+
+def _reading_account(sid, login, resets):
+    """The account a session's reading belongs to: the session's own, not merely the shared login's (2026-12-20).
+
+    WHY: ~/.claude/.credentials.json is shared, and a /login in one session rewrites it while every other session keeps
+    billing the token it started with. Read from the file alone, a session still on Eli's token filed his 77% (resets
+    12-24T03:00Z) under the other account, alternating with that account's own 88% (12-21T04:00Z) in its account file every 10 s, and the
+    usage log and the caps read it. So a session keeps the account of its last reading (`latest-<sid>.json`), and the
+    login's account replaces it only when the session's own 7-day window says its token changed: the reset time moved
+    mid-week (a /login in this session), or, past a weekly reset, moved to the login account's own known window. Its first
+    reading takes the login's account, unless that account's known window differs from the reading's and exactly one
+    other account's matches it."""
+    own = _latest(sid).get("account") or {}
+    if not own.get("uuid"):
+        return _first_account(login, resets)
+    if not login.get("uuid") or login["uuid"] == own["uuid"]:
+        return login or own
+    old = _latest(sid).get("seven_day_resets_at")
+    num = (int, float)
+    if not isinstance(resets, num) or not isinstance(old, num) or resets == old:
+        return own
+    if old > time.time():
+        return login
+    return login if _window_of(login["uuid"]) == resets else own
+
+
+def _first_account(login, resets):
+    mine = _window_of(login.get("uuid"))
+    if mine is None or not isinstance(resets, (int, float)) or mine == resets:
+        return login
+    try:
+        names = os.listdir(DIR)
+    except OSError:
+        names = []
+    others = []
+    for n in names:
+        if n.startswith("account-") and n.endswith(".json"):
+            a = (_load(os.path.join(DIR, n)) or {}).get("account") or {}
+            if a.get("uuid") and a["uuid"] != login["uuid"] and _window_of(a["uuid"]) == resets:
+                others.append(a)
+    return others[0] if len(others) == 1 else login
+
+
 def statusline(payload):
     rl = payload.get("rate_limits") or {}
     week = (rl.get("seven_day") or {}).get("used_percentage")
-    acct = _account()
     sid = payload.get("session_id") or ""
+    resets = (rl.get("seven_day") or {}).get("resets_at")
+    acct = _reading_account(sid, _account(), resets) if sid else _account()
     if week is not None:
         reading = {
             "seven_day": week,
-            "seven_day_resets_at": (rl.get("seven_day") or {}).get("resets_at"),
+            "seven_day_resets_at": resets,
             "at": time.time(),
             "account": acct,
         }
@@ -265,7 +315,7 @@ def statusline(payload):
     if project:
         parts.append(project)
     line = " · ".join(parts)
-    full = f"{acct['name']} · {line}" if acct else line
+    full = f"{acct['name']} {line}" if acct else line
     if project and len(full) > STATUS_WIDTH:
         # Eli, 2026-12-05: past what he can see, drop the account, usage and cap at the front, never the project's end.
         rest = [p for p in parts[len(parts) - 1 - (1 if pages else 0):]]

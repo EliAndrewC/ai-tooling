@@ -107,11 +107,31 @@ classify() {  # classify <background_tasks json> [session_crons json] -> the ico
     "$T/proj/scratchpad" "$1" "${2:-[]}" | bash "$HOOK" stop
   sleep 0.3; titles | awk '{print $(NF-1)}'
 }
-# PLANNED (2026-12-21): a one-shot job alone is "(✳)"; beside work, the hourglass; a recurring one alone, IDLE.
+# PLANNED (2026-12-21): a cron alone is "(✳)", one-shot or recurring; beside work, the hourglass; ignore_crons = nothing.
 [ "$(classify "[]" '[{"id":"c","recurring":false}]')" = "(✳)" ] && ok "a one-shot cron alone is PLANNED" || no "a one-shot cron alone is PLANNED" "($(titles))"
 [ "$(classify "[$(lw w1 "$LANE")]" '[{"id":"c","recurring":false}]')" = "(✳)" ] && ok "a one-shot cron beside an ignored wait is PLANNED" || no "a one-shot cron beside an ignored wait is PLANNED"
 [ "$(classify "[$(lw w2 "cargo build")]" '[{"id":"c","recurring":false}]')" = ⏳ ] && ok "a one-shot cron beside work keeps the hourglass" || no "a one-shot cron beside work keeps the hourglass"
-[ "$(classify "[]" '[{"id":"c","recurring":true}]')" = ✳ ] && ok "a recurring cron alone is IDLE" || no "a recurring cron alone is IDLE"
+[ "$(classify "[]" '[{"id":"c","recurring":true,"prompt":"20-minute health check"}]')" = "(✳)" ] && ok "a recurring cron alone is PLANNED (Eli 2026-12-21)" || no "a recurring cron alone is PLANNED (Eli 2026-12-21)" "($(titles))"
+cat > "$T/ignore-cron.json" <<'JSON'
+{"ignore_crons": [{"pattern": "^always-on sweep", "why": "test"}]}
+JSON
+[ "$(TAB_TITLE_CONFIG="$T/ignore-cron.json" classify "[]" '[{"id":"c","recurring":true,"prompt":"always-on sweep, hourly"}]')" = ✳ ] && ok "a cron on ignore_crons alone is IDLE" || no "a cron on ignore_crons alone is IDLE" "($(titles))"
+[ "$(TAB_TITLE_CONFIG="$T/ignore-cron.json" classify "[]" '[{"id":"c","recurring":true,"prompt":"always-on sweep"},{"id":"d","recurring":false,"prompt":"review at 4"}]')" = "(✳)" ] && ok "another cron beside an ignored one is PLANNED" || no "another cron beside an ignored one is PLANNED"
+# A compaction fires SessionStart (source compact) while the tab waits: the last Stop's icon stays (2026-12-21,
+# an idle compaction turned "(✳) Host" into "✳ Host").
+idle_after() {  # idle_after <source> -> the icon after a Stop with one cron, then SessionStart with that source
+  classify "[]" '[{"id":"c","recurring":false}]' >/dev/null
+  printf '{"session_id":"e2e","hook_event_name":"SessionStart","source":"%s"}' "$1" | bash "$HOOK" idle
+  sleep 0.3; titles | awk '{print $(NF-1)}'
+}
+[ "$(idle_after compact)" = "(✳)" ] && ok "a compaction keeps PLANNED" || no "a compaction keeps PLANNED" "($(titles))"
+[ "$(idle_after startup)" = ✳ ] && ok "a fresh start is IDLE" || no "a fresh start is IDLE" "($(titles))"
+classify "[$(lw w2 "cargo build")]" >/dev/null
+printf '{"session_id":"e2e","hook_event_name":"SessionStart","source":"compact"}' | bash "$HOOK" idle; sleep 0.3
+[ "$(titles | awk '{print $(NF-1)}')" = ⏳ ] && ok "a compaction keeps BACKGROUND" || no "a compaction keeps BACKGROUND" "($(titles))"
+classify "[]" >/dev/null
+printf '{"session_id":"e2e","hook_event_name":"SessionStart","source":"compact"}' | bash "$HOOK" idle; sleep 0.3
+[ "$(titles | awk '{print $(NF-1)}')" = ✳ ] && ok "a compaction after a plain Stop is IDLE" || no "a compaction after a plain Stop is IDLE" "($(titles))"
 [ "$(classify "[$(lw w1 "$LANE")]")" = ✳ ] && ok "make lane-wait alone is IDLE" || no "make lane-wait alone is IDLE"
 [ "$(classify "[$(lw w1 "scripts/gates/l7r-gate.sh lane wait")]")" = ✳ ] && ok "l7r-gate lane wait alone is IDLE" || no "l7r-gate lane wait alone is IDLE"
 [ "$(classify "[$(lw w1 "$LANE"),$(lw w2 "cargo build")]")" = ⏳ ] && ok "other work beside lane-wait keeps the hourglass" || no "other work beside lane-wait keeps the hourglass"

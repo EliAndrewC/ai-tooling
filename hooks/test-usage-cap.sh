@@ -32,7 +32,7 @@ pre() {  # tool [command] [sid]
     "$1" "${2:-}" "${3:-s1}" | python3 "$TOOL" hook pre
 }
 
-check "statusline prints" '^Eli · 7d 60% · cap 90%$' "$(usage 60)"
+check "statusline prints" '^Eli 7d 60% · cap 90%$' "$(usage 60)"
 check "unarmed post silent" '^$' "$(post)"
 check "unarmed pre silent" '^$' "$(usage 80 >/dev/null; pre Agent)"
 usage 60 >/dev/null
@@ -106,7 +106,7 @@ sread() {  # sid account seven_day [resets_at]
 }
 spost() { printf '{"session_id":"%s","tool_name":"Read","tool_input":{}}' "$1" | python3 "$TOOL" hook post; }
 check "no account file: plain line" '^7d 50% · cap 90%$' "$(printf '{"session_id":"x","rate_limits":{"seven_day":{"used_percentage":50}}}' | USAGE_CAP_CLAUDE_JSON=/nonexistent python3 "$TOOL" statusline)"
-check "alex's line names them" '^Alex · 7d 40%' "$(sread jm alex 40)"
+check "alex's line names them" '^Alex 7d 40%' "$(sread jm alex 40)"
 sread e1 eli 89 >/dev/null; sread e2 eli 89 >/dev/null
 check "under default 90: silent" '^$' "$(spost e1)"
 sread e1 eli 90 >/dev/null; sread e2 eli 90.5 >/dev/null
@@ -141,7 +141,7 @@ check "cap 99: not blocked even at 104" '^$' "$(sread e5 eli 104 >/dev/null; pre
 check "cap 99: wind-down says no hard stop" 'no hard stop at this cap' "$(sread e6 eli 99.5 >/dev/null; spost e6)"
 # cap off (Eli, 2026-12-17): no wind-down, no hard stop, no `cap` segment; a number turns it back on
 check "cap off" '^Eli <eli@example.org>: soft cap off, no wind-down, no hard stop$' "$(CLAUDE_CODE_SESSION_ID=e5 python3 "$TOOL" cap off)"
-check "cap off: statusline has no cap segment" '^Eli · 7d 99%$' "$(sread o1 eli 99)"
+check "cap off: statusline has no cap segment" '^Eli 7d 99%$' "$(sread o1 eli 99)"
 check "cap off: no wind-down at 99" '^$' "$(spost o1)"
 check "cap off: not blocked at 104" '^$' "$(sread o1 eli 104 >/dev/null; pre Agent "" o1)"
 check "cap off: listed as off" '^Eli <eli@example.org>: soft cap off' "$(python3 "$TOOL" cap | grep Eli)"
@@ -164,16 +164,41 @@ check "both accounts listed" 'Eli <eli@example.org>: soft cap 90%.*' "$(python3 
 echo '{"claudeAiOauth":{"accessToken":"tokA","refreshToken":"refA"}}' >"$ACCTS/cred.json"
 h() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
 printf '{"%s":{"uuid":"u-eli","email":"eli@example.org","name":"Eli"}}' "$(h refA)" >"$USAGE_CAP_DIR/tokens.json"
-tok() { printf '{"session_id":"t1","rate_limits":{"seven_day":{"used_percentage":30}}}' | USAGE_CAP_CREDENTIALS="$ACCTS/cred.json" USAGE_CAP_CLAUDE_JSON="$ACCTS/alex.json" python3 "$TOOL" statusline; }
-check "token's account beats a stale profile" '^Eli · ' "$(tok)"
+tok() { printf '{"session_id":"%s","rate_limits":{"seven_day":{"used_percentage":30}}}' "${1:-t1}" | USAGE_CAP_CREDENTIALS="$ACCTS/cred.json" USAGE_CAP_CLAUDE_JSON="$ACCTS/alex.json" python3 "$TOOL" statusline; }
+check "token's account beats a stale profile" '^Eli ' "$(tok)"
 check "refreshed access token cached too" "$(h tokA)" "$(cat "$USAGE_CAP_DIR/tokens.json")"
 check "tokens are stored only as hashes" '^$' "$(grep -l 'tokA\|refA' "$USAGE_CAP_DIR"/*.json)"
 echo '{"claudeAiOauth":{"accessToken":"tokB","refreshToken":"refB"}}' >"$ACCTS/cred.json"
-check "unknown token, lookup fails: profile fallback" '^Alex · ' "$(tok)"
+check "unknown token, lookup fails: profile fallback" '^Alex ' "$(tok t2)"
+check "a session keeps its first account though the shared login changed" '^Eli ' "$(tok)"
+
+# the shared login is not the session's account (2026-12-20: a session still on Eli's token filed his 77%, resets
+# 12-24T03:00Z, under the other account after a /login there, alternating with its 88%, 12-21T04:00Z, every 10 s)
+printf '{"%s":{"uuid":"u-ev","email":"ev@example.org","name":"Ev"},"%s":{"uuid":"u-jo","email":"jo@example.org","name":"Jo"}}' \
+  "$(h refE)" "$(h refJ)" >"$USAGE_CAP_DIR/tokens.json"
+RE=9000000000; RJ=8000000000
+login() { echo "{\"claudeAiOauth\":{\"accessToken\":\"x$1\",\"refreshToken\":\"ref$1\"}}" >"$ACCTS/cred.json"; }
+lread() {  # sid seven_day resets_at -> the status line under the shared login
+  printf '{"session_id":"%s","rate_limits":{"seven_day":{"used_percentage":%s,"resets_at":%s}}}' "$1" "$2" "$3" \
+    | USAGE_CAP_CREDENTIALS="$ACCTS/cred.json" python3 "$TOOL" statusline
+}
+acctfile() { python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["account"]["name"], r["seven_day"])' "$USAGE_CAP_DIR/account-$1.json"; }
+login E; lread ev1 77 $RE >/dev/null
+login J; lread jo1 88 $RJ >/dev/null
+check "after another's /login, the old session's line names its own account" '^Ev 7d 77%' "$(lread ev1 77 $RE)"
+check "its reading stays in its own account's file" '^Ev 77$' "$(acctfile u-ev)"
+check "the login's account file keeps its own figure" '^Jo 88$' "$(acctfile u-jo)"
+check "its soft cap is its own account's" "on Ev's account" "$(CLAUDE_CODE_SESSION_ID=ev1 python3 "$TOOL" cap 50 --account ev >/dev/null; lread ev1 77 $RE >/dev/null; spost ev1)"
+python3 "$TOOL" cap 90 --account ev >/dev/null
+check "a session's first reading on the old token, after the login moved: its window names it" '^Ev 7d 78%' "$(lread ev2 78 $RE)"
+check "a /login in the session itself: its window moves mid-week to the login's" '^Jo 7d 89%' "$(lread ev1 89 $RJ)"
+login E; lread ev3 70 1 >/dev/null; lread ev4 70 1 >/dev/null; login J
+check "past its weekly reset, a window the login's account does not hold keeps its own" '^Ev 7d 1%' "$(login J; lread ev3 1 $((RE + 1)))"
+check "past its weekly reset, the login account's own window switches it" '^Jo 7d 90%' "$(lread ev4 90 $RJ)"
 
 # the 5-hour window is gone (2026-11): never shown, even if Claude Code still sends it
 check "no reset note (Eli, 2026-12-17)" '^$' "$(usage 60 | grep resets)"
-check "no 5h segment" '^Eli · 7d 60% · cap 90%$' "$(usage 60)"
+check "no 5h segment" '^Eli 7d 60% · cap 90%$' "$(usage 60)"
 
 # the page-session segment (2026-11-24): a queue started in this session's repository, which brief is running and
 # how long since its session last wrote; nothing when no queue is live
@@ -237,8 +262,8 @@ seg() {  # dir -> the status line run from it
     | python3 "$TOOL" statusline
 }
 printf '#!/bin/sh\necho "b 2 · tier idle"\necho second\n' >"$SEG/repo/scripts/statusline-segment"; chmod +x "$SEG/repo/scripts/statusline-segment"
-check "segment appended, reset note dropped" '^Eli · 7d 60% · cap [0-9]+% · b 2 · tier idle$' "$(seg "$SEG/repo/sub")"
-check "no segment outside the project" '^Eli · 7d [0-9]+% · cap [0-9]+%$' "$(seg "$SEG/plain")"
+check "segment appended, reset note dropped" '^Eli 7d 60% · cap [0-9]+% · b 2 · tier idle$' "$(seg "$SEG/repo/sub")"
+check "no segment outside the project" '^Eli 7d [0-9]+% · cap [0-9]+%$' "$(seg "$SEG/plain")"
 printf '#!/bin/sh\nexit 3\n' >"$SEG/repo/scripts/statusline-segment"
 check "a failing redraw keeps the last good segment (2026-12-06: it flickered)" '· b 2 · tier idle$' "$(seg "$SEG/repo")"
 check "the failure is logged with its cause" 'exit 3' "$(cat "$SEG/cache/failures.log")"
@@ -253,11 +278,11 @@ LONG="$(printf 'x%.0s' $(seq 1 120))"
 printf '#!/bin/sh\necho "%s"\n' "$LONG" >"$SEG/repo/scripts/statusline-segment"; chmod +x "$SEG/repo/scripts/statusline-segment"
 check "past the width the front parts go, the segment kept" "^${LONG}\$" "$(seg "$SEG/repo")"
 printf '#!/bin/sh\necho "b 2 · tier idle"\n' >"$SEG/repo/scripts/statusline-segment"
-check "within the width the front parts stay" '^Eli · 7d 60% · cap [0-9]+% · b 2 · tier idle$' "$(seg "$SEG/repo")"
+check "within the width the front parts stay" '^Eli 7d 60% · cap [0-9]+% · b 2 · tier idle$' "$(seg "$SEG/repo")"
 chmod -x "$SEG/repo/scripts/statusline-segment"
-check "a segment not executable is ignored" '^Eli · 7d [0-9]+% · cap [0-9]+%$' "$(seg "$SEG/repo")"
+check "a segment not executable is ignored" '^Eli 7d [0-9]+% · cap [0-9]+%$' "$(seg "$SEG/repo")"
 rm -rf "$SEG"
-check "no ctx segment" '^Eli · 7d 60% · cap [0-9]+%$' "$(printf '{"session_id":"s9","rate_limits":{"seven_day":{"used_percentage":60,"resets_at":9999999999}},"context_window":{"used_percentage":54}}' | python3 "$TOOL" statusline)"
+check "no ctx segment" '^Eli 7d 60% · cap [0-9]+%$' "$(printf '{"session_id":"s9","rate_limits":{"seven_day":{"used_percentage":60,"resets_at":9999999999}},"context_window":{"used_percentage":54}}' | python3 "$TOOL" statusline)"
 
 printf 'usage-cap self-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

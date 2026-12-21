@@ -9,12 +9,13 @@
 #   BUSY   - working in the foreground right now
 #   BACKGROUND - the turn ended, but background work (a shell, a subagent, a
 #            monitor, a workflow) will bring it back
-#   PLANNED - "(✳) name": waiting for you, with only a one-shot scheduled job pending (Eli 2026-12-21:
-#            a reminder hours away made an idle tab look busy under the hourglass)
+#   PLANNED - "(✳) name": waiting for you, with only a scheduled job pending (Eli 2026-12-21:
+#            a reminder hours away made an idle tab look busy under the hourglass). One-shot or
+#            recurring alike; an always-on recurring job goes in the config's ignore_crons.
 #
 # Wired in ~/.claude/settings.json (with CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 so
 # Claude Code does not overwrite it):
-#   SessionStart      -> tab-title.sh idle
+#   SessionStart      -> tab-title.sh idle   (after a compaction: keeps PLANNED/BACKGROUND)
 #   UserPromptSubmit  -> tab-title.sh busy
 #   PreToolUse        -> tab-title.sh busy   (also covers a background task waking
 #                                             the session, which is not a prompt; an
@@ -24,8 +25,10 @@
 #                                             granted, so back to BUSY)
 #   Stop              -> tab-title.sh stop   (reads the hook's JSON: non-empty
 #                                             background_tasks -> BACKGROUND; else a
-#                                             ONE-SHOT cron -> PLANNED; otherwise IDLE;
-#                                             a recurring cron alone is IDLE, GM 2026-10-01)
+#                                             cron -> PLANNED; otherwise IDLE. Recurring
+#                                             crons count too (Eli 2026-12-21, replacing
+#                                             the 2026-10-01 rule) unless ignore_crons
+#                                             matches their prompt)
 #
 # WHICH TAB (rewritten 2026-09-26 after two failures in one evening). A session is found by the
 # session_id in the hook's own input, looked up in Claude Code's session registry
@@ -65,7 +68,7 @@
 # plus all descendants). When, for $TAB_TITLE_STALL_SECS (1800) on end, the set of processes is the
 # same, they have read and written no bytes, the output file has not changed and they used under 1%
 # of a core (a hung ugrep still polls select()), the tab shows IDLE. It goes back to the hourglass if
-# any of that moves. Only when EVERY background task is such a shell and no one-shot cron is pending:
+# any of that moves. Only when EVERY background task is such a shell and no cron is pending:
 # subagents, monitors and workflows are never judged, and a shell whose processes can't be found
 # keeps the hourglass. Known false positive: one silent wait longer than the limit (`sleep 3600`, a
 # quiet `tail -f`) shows IDLE until it ends; a polling loop does not (its process set changes).
@@ -75,7 +78,8 @@
 # the lane like it waits on you, and the stall check can't help (it polls). A background shell whose
 # command matches the IGNORE LIST is left out of every judgment: alone it shows IDLE; beside other work,
 # only that work counts. The list (Eli, 2026-12-17) is ~/.claude/tab-title.json ($TAB_TITLE_CONFIG):
-# {"ignore_background_shells": [{"pattern": "<extended regex on the shell's command>", "why": "..."}]}, re-read at every
+# {"ignore_background_shells": [{"pattern": "<extended regex on the shell's command>", "why": "..."}],
+#  "ignore_crons": [{"pattern": "<extended regex on the cron's prompt>", "why": "..."}]}, re-read at every
 # judgment, so a new entry needs no restart (the containers share it through the ~/.claude mount). No file, or a
 # malformed one: lane-wait and `l7r-gate lane wait`. $TAB_TITLE_IGNORE_BG, when set, replaces the list (empty = count
 # every shell; the tests use it).
@@ -136,7 +140,16 @@ try:
 except Exception:
     sys.exit(NO)
 bg = [t for t in (d.get("background_tasks") or []) if not ignored(t)]
-crons = [c for c in (d.get("session_crons") or []) if not (isinstance(c, dict) and c.get("recurring"))]
+def cron_ignored(c):  # an always-on recurring job (ignore_crons in the config, matched on its prompt): not planned work
+    try:
+        entries = json.load(open(os.environ.get("TAB_TITLE_CONFIG") or "")).get("ignore_crons") or []
+        pats = [e["pattern"] for e in entries if isinstance(e, dict) and isinstance(e.get("pattern"), str) and e["pattern"]]
+    except Exception:  # missing, unreadable or malformed: no cron is ignored
+        return False
+    if not pats or not isinstance(c, dict):
+        return False
+    return subprocess.run(["grep", "-qE", "--", "|".join("(" + x + ")" for x in pats)], input=str(c.get("prompt") or ""), text=True).returncode == 0
+crons = [c for c in (d.get("session_crons") or []) if not cron_ignored(c)]
 if crons or not bg:
     sys.exit(NO)
 if any(not isinstance(t, dict) or t.get("type") != "shell" or not t.get("id") for t in bg):
@@ -308,7 +321,15 @@ IFS=$'\t' read -r me tab tty name <<< "$target"
 [ -n "$tty" ] || exit 0
 
 case "$state" in
-  idle) icon=$ICON_IDLE ;;
+  idle)
+    icon=$ICON_IDLE
+    # A compaction fires SessionStart too, often while the session waits (idle compaction, 2026-12-21:
+    # it turned a "(✳) Host" into "✳ Host" an hour after the Stop). Compacting changes no background
+    # task or cron, so the icon the last Stop chose stays.
+    if printf '%s' "$input" | grep -qE '"source"[[:space:]]*:[[:space:]]*"compact"'; then
+      prev=$(cat "$RUN_DIR/$me.icon" 2>/dev/null)
+      case "$prev" in "$ICON_PLANNED"|"$ICON_BACKGROUND") icon=$prev ;; esac
+    fi ;;
   busy)
     if printf '%s' "$input" | grep -qE '"tool_name"[[:space:]]*:[[:space:]]*"AskUserQuestion"' \
        && printf '%s' "$input" | grep -qE '"hook_event_name"[[:space:]]*:[[:space:]]*"PreToolUse"'; then
@@ -318,11 +339,10 @@ case "$state" in
     fi ;;
   ask) icon=$ICON_ASK ;;
   stop)
-    # Non-empty background_tasks, or a ONE-SHOT cron, = paused, not done. A RECURRING cron is not
-    # (GM 2026-10-01): a periodic report - an hourly sweep update made with CronCreate - lives for
-    # days, and between its firings the session is waiting on the GM, so it shows IDLE. A one-shot
-    # cron (a wakeup or a reminder) alone shows PLANNED (2026-12-21): it will bring the session back, but
-    # nothing runs now. Beside background work it is BACKGROUND.
+    # Non-empty background_tasks = BACKGROUND. A cron alone (one-shot or recurring) = PLANNED
+    # (2026-12-21): it will bring the session back, but nothing runs now. The 2026-10-01 rule (a
+    # recurring cron alone shows IDLE) is gone at Eli's word: a temporary timer is planned work too.
+    # An always-on recurring job is listed in the config's ignore_crons and counts as nothing.
     # A standing wake-up shell (the ignore list, e.g. make lane-wait) does not count.
     printf '%s' "$input" | python3 -c '
 import json, os, subprocess, sys
@@ -347,7 +367,16 @@ try:
 except Exception:
     sys.exit(1)
 bg = [t for t in (d.get("background_tasks") or []) if not ignored(t)]
-crons = [c for c in (d.get("session_crons") or []) if not (isinstance(c, dict) and c.get("recurring"))]
+def cron_ignored(c):  # an always-on recurring job (ignore_crons in the config, matched on its prompt): not planned work
+    try:
+        entries = json.load(open(os.environ.get("TAB_TITLE_CONFIG") or "")).get("ignore_crons") or []
+        pats = [e["pattern"] for e in entries if isinstance(e, dict) and isinstance(e.get("pattern"), str) and e["pattern"]]
+    except Exception:  # missing, unreadable or malformed: no cron is ignored
+        return False
+    if not pats or not isinstance(c, dict):
+        return False
+    return subprocess.run(["grep", "-qE", "--", "|".join("(" + x + ")" for x in pats)], input=str(c.get("prompt") or ""), text=True).returncode == 0
+crons = [c for c in (d.get("session_crons") or []) if not cron_ignored(c)]
 sys.exit(0 if bg else 2 if crons else 1)' 2>/dev/null
     case $? in 0) icon=$ICON_BACKGROUND ;; 2) icon=$ICON_PLANNED ;; *) icon=$ICON_IDLE ;; esac ;;
 esac
