@@ -194,13 +194,13 @@ hm = time.strftime("%H:%M")
 L = a.label + (": " if a.label else "")
 what = "%s in the %s container (%s GB)" % (vcomm, where, gb(size))
 why = ("The Claude containers were at their shared %s GB memory cap (%s GB in use, not counting caches) and fully stalled "
-       "on memory %.0f%% of the time. That state jams the laptop's disk and freezes the whole desktop (on "
-       "2026-10-02 it froze for 18 minutes and needed a hard reset)" % (cap, ws, a.stall))
+       "on memory %.0f%% of the time. That state slows every container's sessions and builds to a crawl (before the "
+       "desktop got priority, it once froze the laptop for 18 minutes, 2026-10-02)" % (cap, ws, a.stall))
 if len(group) > 1:
     first = time.strftime("%H:%M", time.localtime(max(prev)))
     mine = (L + "MEMGUARD KILLED YOUR WHOLE COMMAND at %s: %d processes in the %s container, %s GB in all "
             "(the biggest: %s, %s GB; command: `%s`). %s. It had already killed one of your processes at "
-            "%s, and your work filled the cap again: that kill-and-relaunch loop is what freezes the laptop. "
+            "%s, and your work filled the cap again: that kill-and-relaunch loop keeps every container stalled. "
             "Do not restart it until you have cut its memory use (fewer parallel jobs, smaller batches, one "
             "at a time), and tell the user what was stopped and what you changed."
             % (hm, len(group), where, gb(total), vcomm, gb(size), cmd, why, first))
@@ -217,7 +217,7 @@ killed = what if len(group) == 1 else "a whole command (%d processes, %s GB) in 
     len(group), gb(total), where)
 owner = "which belongs to another Claude session" if keys else "which no Claude session could be traced to"
 general = (L + "MEMGUARD at %s: the Claude containers were stalled at their shared %s GB memory cap "
-           "(%s GB in use, not counting caches; fully stalled on memory %.0f%% of the time, which freezes the laptop's desktop), so memguard "
+           "(%s GB in use, not counting caches; fully stalled on memory %.0f%% of the time, which slows every container's sessions and builds), so memguard "
            "killed %s, %s. Nothing of yours was killed. Hold off on starting memory-heavy work "
            "(parallel jobs, test browsers, big data loads) until usage drops."
            % (hm, cap, ws, a.stall, killed, owner))

@@ -12,7 +12,7 @@
 #
 # memguard: every MEMGUARD_INTERVAL s it also reads the slice's memory.pressure. When the slice has
 # been fully stalled on memory >= MEMGUARD_FULL_PCT % of the time for MEMGUARD_SAMPLES samples in a
-# row (thrashing at the cap, which freezes the desktop), it runs memguard.py, which kills the biggest
+# row (thrashing at the cap; it froze the desktop once, 2026-10-02, before the desktop got priority), it runs memguard.py, which kills the biggest
 # process and tells the session behind it. MEMGUARD_DRY_RUN=1 only logs what it would kill.
 # It kills only when memory in use is within MEMGUARD_NEAR_CAP_MB of the cap: a disk/swap storm
 # (2026-10-03: a Claude Code update, containers at 6.3 of 10 GB) stalls the slice on memory too, and
