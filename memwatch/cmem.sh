@@ -34,8 +34,8 @@ if [ "${1:-}" = "-w" ] || [ "${1:-}" = "--watch" ]; then
   while :; do
     # The window's size from the terminal itself: `tput lines` inside $( ) can fall back to 24 (2026-12-21).
     read -r rows cols < <(stty size </dev/tty 2>/dev/null) || true
-    # Cut to the window's height (fit-frame.py): a taller frame scrolls the RAM sections off the top.
-    frame=$(COLUMNS=${cols:-$(tput cols 2>/dev/null || echo 80)} CMEM_TTY=1 "$0" 2>&1 | python3 "$(dirname "$(readlink -f "$0")")/fit-frame.py" "${rows:-41}")
+    # Cut to the window's height (fit-frame.py, run inside render.py): a taller frame scrolls the RAM sections off the top.
+    frame=$(COLUMNS=${cols:-$(tput cols 2>/dev/null || echo 80)} CMEM_TTY=1 CMEM_FIT_ROWS=${rows:-41} "$0" 2>&1)
     printf '\e[H%s\e[K\e[J' "${frame//$'\n'/$'\e[K\n'}"
     sleep "$secs"
   done
@@ -46,7 +46,10 @@ SLICE="${MEMWATCH_SLICE:-/sys/fs/cgroup/user.slice/user-$U.slice/user@$U.service
 MEMINFO="${CMEM_MEMINFO:-/proc/meminfo}"  # CMEM_MEMINFO, CMEM_DESK_STALL, CMEM_CONT_STALL: made-up figures for the tests
 WARN_BELOW=$(( ${MEMWATCH_WARN_BELOW_CAP_MB:-1024} * 1048576 ))
 
-gb() { awk -v b="$1" 'BEGIN{printf "%5.1f", b/1073741824}'; }
+gb() {  # bytes -> "%5.1f" GB, rounded half up; no awk (it was ~16 awk processes a run)
+  local b=$1 sign=""; (( b < 0 )) && { sign=-; b=$(( -b )); }
+  local t=$(( (b * 10 + 536870912) / 1073741824 )); printf '%5s' "$sign$((t / 10)).$((t % 10))"
+}
 . "$(dirname "$(readlink -f "$0")")/memlib.sh"  # inuse <cgroup dir>
 claudes() {  # "3 sessions" or "3 sessions + 2 headless": claude processes in a cgroup tree.
   # Sessions Eli started run in a terminal; ones a script launched (claude -p) have no tty.
@@ -83,9 +86,25 @@ used=$(inuse "$SLICE"); raw=$(cat "$SLICE/memory.current")
 host_avail=$(( $(awk '$1=="MemAvailable:"{print $2}' "$MEMINFO") * 1024 ))
 host_total=$(( $(awk '$1=="MemTotal:"{print $2}' "$MEMINFO") * 1024 ))
 
+# Container names by id. `podman ps` cost 0.3 CPU-seconds a run (2026-12-21), so its answer is cached and asked again
+# only when a container scope's id is not in the cache (a new or recreated container).
 declare -A NAME
-while read -r id name; do NAME[$id]=${name#claude-}; done \
-  < <(podman ps --no-trunc --format '{{.ID}} {{.Names}}' 2>/dev/null)
+NAMES_CACHE="${CMEM_NAMES_CACHE:-$HOME/.cache/cmem/names.tsv}"
+names_fresh=1
+[ -r "$NAMES_CACHE" ] && while read -r id name; do NAME[$id]=$name; done < "$NAMES_CACHE"
+for d in "$SLICE"/libpod-*.scope; do
+  id=${d##*/libpod-}; id=${id%.scope}
+  case "$id" in conmon-*|"*") continue ;; esac
+  [ -n "${NAME[$id]:-}" ] || { names_fresh=""; break; }
+done
+if [ -z "$names_fresh" ]; then
+  NAME=()
+  while read -r id name; do NAME[$id]=${name#claude-}; done \
+    < <(podman ps --no-trunc --format '{{.ID}} {{.Names}}' 2>/dev/null)
+  mkdir -p "${NAMES_CACHE%/*}" 2>/dev/null &&
+    for id in "${!NAME[@]}"; do printf '%s %s\n' "$id" "${NAME[$id]}"; done > "$NAMES_CACHE.$$" 2>/dev/null &&
+    mv -f "$NAMES_CACHE.$$" "$NAMES_CACHE" 2>/dev/null
+fi
 
 # Pie charts (pie.py): each section's rows carry @@N markers that become colored swatches, the pie beside them.
 # Off (markers become spaces) when stdout isn't a terminal (--watch sets CMEM_TTY), with NO_COLOR, or --no-pie.
@@ -108,7 +127,19 @@ level() {  # level <text> <number> <orange from> <red from>: the text, colored b
 disk_note() {  # disk_note <free> <size> <name> <what to do>: NOTE under 10% free, WARNING under 5%
   if (( $1 * 20 < $2 )); then warning "under 5% of $3 is free. $4"; elif (( $1 * 10 < $2 )); then note "under 10% of $3 is free. $4"; fi
 }
-pie() { if [ -n "$COLOR" ]; then python3 "$PIE" "$@"; else NO_COLOR=1 python3 "$PIE"; fi; }
+# pie and act start no Python: each writes a job and prints "@@JOB:<name>", which render.py (cmem's one Python process,
+# 2026-12-21) draws at the end. Names are unique across the $( ) subshells they run in.
+JOBS=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/cmem.XXXXXX") || exit 1
+trap 'rm -rf "$JOBS"' EXIT
+job() {  # job <kind> [args...]: stdin is the job's input
+  local n="$BASHPID-$RANDOM$RANDOM"
+  printf '%s\n' "$1" > "$JOBS/$n.kind"; shift
+  printf '%s\n' "$@" > "$JOBS/$n.args"
+  cat > "$JOBS/$n.in"
+  [ -n "$COLOR" ] || : > "$JOBS/$n.nocolor"
+  printf '@@JOB:%s' "$n"
+}
+pie() { if [ -n "$COLOR" ]; then job pie "$@"; else job pie; fi; }
 # Each container keeps one palette slot (1-5, by name) in every pie; 6 = container images, 7 = everything else.
 declare -A SLOT
 slot_n=0
@@ -244,7 +275,7 @@ img_mb=0
 while IFS=$'\t' read -r mnt _ alloc _; do [ -n "$mnt" ] && img_mb=$(( img_mb + alloc )); done <<< "$imgs"
 img_name=$(cut -f1 <<< "$imgs"); [ "$(grep -c . <<< "$imgs")" = 1 ] && img_name=${img_name##*/} || img_name="disk images"
 [ -n "$imgs" ] || img_name=""
-if [ -n "$COLOR" ]; then act() { python3 "$HERE/disk-activity.py" "$@"; }; else act() { NO_COLOR=1 python3 "$HERE/disk-activity.py" "$@"; }; fi
+act() { job act "$@" </dev/null; }
 B_ACT=$(act "${CMEM_SYSMON_LOGS:-$HOME/this-laptop/docs/memory/logs}" "$img_name")
 d_whole=$d_size; d_size=$(( d_size - img_mb )); d_used=$(( d_used - img_mb ))
 txt=$(awk -v s="$d_size" -v w="$d_whole" -v u="$d_used" -v a="$d_avail" -v i="$img_mb" 'BEGIN{
@@ -327,6 +358,5 @@ while IFS=$'\t' read -r mnt _ _ isize iused iavail; do
   disk_note "$iavail" "$isize" "${mnt/#$HOME/\~}'s disk image" "What fills it, and growing it: ~/this-laptop/docs/memory/diagram-fs-plan.md"
 done <<< "$imgs"
 
-python3 "$HERE/beside.py" "$B_HOST" "$B_CONT" "$B_CPU" "$B_ACT" "$B_DISK" "${B_IMGS[@]}"
-[ -n "$WARNINGS$NOTES" ] && printf '\n%s' "$WARNINGS$NOTES"
+python3 "$HERE/render.py" "$JOBS" "$B_HOST" "$B_CONT" "$B_CPU" "$B_ACT" "$B_DISK" "${B_IMGS[@]}" -- "$WARNINGS$NOTES"
 exit 0

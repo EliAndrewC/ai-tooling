@@ -8,7 +8,7 @@ The dev containers (started by `launch-container`, `host-scripts/launch-containe
 limit, the user-level `claude-containers.slice` (see the launcher's header for its numbers). These tools
 watch that slice. Files: `memwatch-events.sh` (producer, user service `memwatch`, unit `memwatch.service`
 here), `memlib.sh` (the shared "memory in use" measure), `memguard.py` (the kill), `cmem.sh` (on PATH as
-`cmem`; its pies are `pie.py`, its columns `beside.py`, its disk graphs `disk-activity.py`), `host-priority.sh` (a lower cap for a meeting, then back), `cdisk-scan.sh` (per-container disk sizes for `cmem`, user timer `cdisk-scan.timer`), and the consumer hook `hooks/memwatch-hook.sh` (installed by `hooks/install.sh`).
+`cmem`; its pies are `pie.py`, its columns `beside.py`, its disk graphs `disk-activity.py`, all run in one Python process by `render.py`), `host-priority.sh` (a lower cap for a meeting, then back), `cdisk-scan.sh` (per-container disk sizes for `cmem`, user timer `cdisk-scan.timer`), and the consumer hook `hooks/memwatch-hook.sh` (installed by `hooks/install.sh`).
 
 Install: `cp memwatch/memwatch.service ~/.config/systemd/user/ && systemctl --user daemon-reload &&
 systemctl --user enable --now memwatch`; for cmem's disk figures `cp memwatch/cdisk-scan.{service,timer}
@@ -266,4 +266,20 @@ can't be targeted: the process is gone before memwatch can read its environment.
   nothing relaunched. The decoy was never touched. The hook gave this session the targeted texts (also under a
   different session id, by claude pid) and a session outside it the general text. The keys computed on the host for a
   diagram-container process matched the keys computed inside the container.
+
+## cmem's own cost (2026-12-21)
+
+One run took 6.2 CPU-seconds, so `--watch` (10 s) kept 60% of a core busy. Now it takes about 1.25 CPU-seconds (1.8 s wall,
+1 s of it the CPU-sample pause). Don't re-add, because each one cost that much again:
+
+- **A process per container process** (`$(cat /proc/PID/comm)` in `claudes()`): about 1,100 forks, 4 CPU-s. Use builtin `read`.
+- **A Python start per pie or graph:** 7 starts, 0.6 CPU-s. `pie`/`act` in cmem.sh write a job to a temp folder and print
+  `@@JOB:<name>`. `render.py` runs them in-process, then the layout, then (`CMEM_FIT_ROWS`, set by `--watch`) the fit.
+  The scripts keep their command lines for tests and other callers.
+- **`podman ps` every run:** 0.3 CPU-s. Names are cached in `~/.cache/cmem/names.tsv` (`CMEM_NAMES_CACHE`); podman is
+  asked only when a `libpod-<id>.scope` id isn't in the cache.
+- **A `cat` per loop device** (`memlib.sh loop_images`, ~30 snaps) and **an `awk` per GB figure** (`gb`).
+
+Test: `test-cmem-layout.sh` counts the Python starts (1) and the podman calls (1, then 0 from the cache, 1 for an unknown
+id). Measure with `/usr/bin/time -f "%e s, %U+%S CPU-s" cmem >/dev/null`.
 

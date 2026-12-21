@@ -35,10 +35,15 @@ def layout(pairs, term):
     return out
 
 
-if __name__ == "__main__":
-    blocks = [a.rstrip("\n").split("\n") if a.strip() else [] for a in sys.argv[1:]]
+def lay_out(args):
+    """The blocks (whole texts, "" = nothing there) laid out as the CLI does: a list of lines."""
+    blocks = [a.rstrip("\n").split("\n") if a.strip() else [] for a in args]
     blocks += [[]] * (len(blocks) % 2)
     term = int(os.environ.get("COLUMNS") or 0) or shutil.get_terminal_size((80, 24)).columns
     if os.environ.get("CMEM_STACK"):
         term = 0
-    print("\n".join(layout([p for p in zip(blocks[::2], blocks[1::2]) if p[0] or p[1]], term)))
+    return layout([p for p in zip(blocks[::2], blocks[1::2]) if p[0] or p[1]], term)
+
+
+if __name__ == "__main__":
+    print("\n".join(lay_out(sys.argv[1:])))

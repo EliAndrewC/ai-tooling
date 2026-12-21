@@ -27,12 +27,14 @@ inuse() {
 # cmem and cdisk-scan count each image as its own disk and take the file out of the laptop disk's figures, so the
 # laptop disk shows only what else is on it. CMEM_SYS_BLOCK stands in for /sys/block in tests.
 loop_images() {
-  local dev want sys="${CMEM_SYS_BLOCK:-/sys/block}" d back mnt alloc
+  local dev want sys="${CMEM_SYS_BLOCK:-/sys/block}" d back ro mnt alloc
   want=$(stat -c %d -- "$1" 2>/dev/null) || return 0
   for d in "$sys"/loop*; do
     [ -r "$d/loop/backing_file" ] || continue
-    back=$(cat "$d/loop/backing_file" 2>/dev/null) || continue
-    [ "$(cat "$d/ro" 2>/dev/null)" = 1 ] && continue  # snaps: read-only squashfs packages, ordinary files on the disk
+    # Builtin reads: ~30 snap loop devices made this two cat processes each, every cmem run (2026-12-21).
+    back="" ro=""; { read -r back < "$d/loop/backing_file"; } 2>/dev/null; [ -n "$back" ] || continue
+    { read -r ro < "$d/ro"; } 2>/dev/null
+    [ "$ro" = 1 ] && continue  # snaps: read-only squashfs packages, ordinary files on the disk
     case "$back" in *"(deleted)") continue ;; esac
     [ "$(stat -c %d -- "$back" 2>/dev/null)" = "$want" ] || continue
     dev=/dev/${d##*/}

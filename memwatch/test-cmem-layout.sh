@@ -31,9 +31,18 @@ ok "color codes have no width" "$(COLUMNS=7 ./beside.py $'\e[31mab\e[0m' xy | wc
 # Notes and warnings, through cmem itself with made-up RAM figures (needs the containers' slice, so a real host).
 mem() { sed -E "s/^(MemAvailable: +)[0-9]+/\1$1/" /proc/meminfo > "$T/meminfo$1"; echo "$T/meminfo$1"; }
 run() { CMEM_MEMINFO=$(mem "$1") CMEM_DESK_STALL=$2 CMEM_CONT_STALL=$3 ./cmem.sh > "$T/$4" 2>&1; }
-run 4000000 0 0 could & run 6000000 8.2 0 waiting & run 1500000 0 0 out & run 15000000 0 0 fine & run 15000000 0 22 cont &
+# "could": available must sit between the 2 GB warning and what the cap still lets the containers take, which moves with
+# their use (2026-12-21: a fixed 4 GB failed while they were near the cap). Middle of that range, in kB; none = skip.
+. ./memlib.sh; SL="${MEMWATCH_SLICE:-/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/claude.slice/claude-containers.slice}"
+CAPB=0; for f in memory.max memory.high; do v=$(cat "$SL/$f" 2>/dev/null); [[ "$v" =~ ^[0-9]+$ ]] && { CAPB=$v; break; }; done  # as cmem
+LEFTK=$(( ( CAPB - $(inuse "$SL") ) / 1024 )); COULD=$(( (2097152 + LEFTK) / 2 ))
+run $COULD 0 0 could & run 6000000 8.2 0 waiting & run 1500000 0 0 out & run 15000000 0 0 fine & run 15000000 0 22 cont &
 NO_COLOR= CMEM_TTY=1 COLUMNS=141 CMEM_MEMINFO=$(mem 1500001) CMEM_DESK_STALL=0 CMEM_CONT_STALL=0 ./cmem.sh > "$T/color" 2>&1 & wait
-has "RAM could become the limit: a note" "NOTE: laptop RAM could become the limit" "$(cat "$T/could")"
+if (( LEFTK > 2097152 + 262144 )); then
+  has "RAM could become the limit: a note" "NOTE: laptop RAM could become the limit" "$(cat "$T/could")"
+else
+  echo "SKIP RAM could become the limit: the containers have only $((LEFTK / 1024)) MB left under their cap (needs over 2.25 GB)"
+fi
 has "desktop waits for RAM: a warning" "WARNING: laptop RAM is the bottleneck" "$(cat "$T/waiting")"
 has "nearly out of RAM: a warning" "WARNING: the laptop is nearly out" "$(cat "$T/out")"
 has "containers wait for RAM: a warning" "WARNING: the containers are short" "$(cat "$T/cont")"
@@ -58,4 +67,25 @@ ok "141 columns: everything side by side" "$(COLUMNS=141 CMEM_TTY=1 ./cmem.sh 2>
 ok "a warning replaces the note" "$(grep -c 'could become' "$T/waiting")" 0
 ok "warning is red" "$(grep -c $'\e\\[1;38;2;255;85;85mWARNING' "$T/color")" 1
 ok "no shell errors" "$(cat "$T"/{could,waiting,out,fine,cont,color} | grep -c 'cmem.sh: line')" 0
+# One Python process a run (render.py, 2026-12-21; it was seven, ~0.7 of 2.1 CPU-seconds), its job folder removed after.
+mkdir -p "$T/shim"; printf '#!/bin/sh\necho x >> "%s/pystarts"\nexec /usr/bin/python3 "$@"\n' "$T" > "$T/shim/python3"; chmod +x "$T/shim/python3"
+rm -f "$T/pystarts"; jobs0=$(ls -d "${XDG_RUNTIME_DIR:-/tmp}"/cmem.* 2>/dev/null | wc -l)
+PATH="$T/shim:$PATH" NO_COLOR= COLUMNS=141 CMEM_TTY=1 ./cmem.sh > "$T/one" 2>&1
+ok "one python start a run" "$(wc -l < "$T/pystarts")" 1
+ok "job folder removed" "$(ls -d "${XDG_RUNTIME_DIR:-/tmp}"/cmem.* 2>/dev/null | wc -l)" "$jobs0"
+has "pies still drawn" "●" "$(cat "$T/one")"
+has "disk graphs still drawn" "drive read" "$(cat "$T/one")"
+ok "CMEM_FIT_ROWS fits the frame (what --watch sets)" "$(COLUMNS=141 CMEM_TTY=1 CMEM_FIT_ROWS=20 CMEM_MEMINFO=$(mem 1500004) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | wc -l | awk '{print ($1<=20)}')" 1
+has "a fitted frame keeps its warnings" "WARNING: laptop RAM is the bottleneck" "$(COLUMNS=141 CMEM_TTY=1 CMEM_FIT_ROWS=20 CMEM_MEMINFO=$(mem 1500005) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=0 ./cmem.sh 2>&1)"
+ok "no pies without color: no swatches" "$(NO_COLOR=1 COLUMNS=141 ./cmem.sh 2>&1 | grep -c '●')" 0
+# Container names cached (2026-12-21): podman ps only when a scope id is not in the cache.
+printf '#!/bin/sh\necho x >> "%s/podmans"\nexec /usr/bin/podman "$@"\n' "$T" > "$T/shim/podman"; chmod +x "$T/shim/podman"
+rm -f "$T/podmans" "$T/names.tsv"
+PATH="$T/shim:$PATH" CMEM_NAMES_CACHE="$T/names.tsv" ./cmem.sh > "$T/n1" 2>&1
+PATH="$T/shim:$PATH" CMEM_NAMES_CACHE="$T/names.tsv" ./cmem.sh > "$T/n2" 2>&1
+ok "podman asked once, then the cache" "$(wc -l < "$T/podmans")" 1
+ok "cached names: same container lines" "$(grep -cE '^    [a-z]' "$T/n2")" "$(grep -cE '^    [a-z]' "$T/n1")"
+sed -i '1s/^[0-9a-f]/0/' "$T/names.tsv"  # a container the cache doesn't know: asks podman again
+PATH="$T/shim:$PATH" CMEM_NAMES_CACHE="$T/names.tsv" ./cmem.sh > "$T/n3" 2>&1
+ok "an unknown id asks podman again" "$(wc -l < "$T/podmans")" 2
 exit $bad
