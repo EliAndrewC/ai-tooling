@@ -104,7 +104,8 @@ def main(logdir, image=""):
         print(f"  {name:13} {b} {last[i] / last[1]:4.0f} MB/s")
     print("  delay per read or write; worst of the 10 min in ( )")
     ms = lambda v: f"{v:.1f}" if v < 9.95 else f"{v:.0f}"
-    rows = [("read", "drive", 4), ("read", image, 7), ("write", "drive", 6), ("write", image, 8)]
+    # Grouped by place, then read/write, so the words line up (Eli, 2026-12-21): drive read, drive write, diagram read...
+    rows = [("read", "drive", 4), ("write", "drive", 6), ("read", image, 7), ("write", image, 8)]
     for kind, where, i in rows:
         # the worst sample of each cell: an average would hide a short stall
         vals = [max((r[i] for r in c if r[i] is not None), default=None) for c in cells]
@@ -115,7 +116,7 @@ def main(logdir, image=""):
         word, color = level(last[i], kind)
         pworst = level(peak, kind)
         worst = paint(f"({ms(peak)})", pworst[1]) if pworst[0] != "good" else f"({ms(peak)})"
-        print(f"  {kind + ' ' + where:13} {g} {ms(last[i]):>4} ms {paint(word, color)}{' ' * (5 - len(word))} {worst}")
+        print(f"  {where + ' ' + kind:13} {g} {ms(last[i]):>4} ms {paint(word, color)}{' ' * (5 - len(word))} {worst}")
     if today:
         first, total, img = today[0][0], sum(r[3] for r in today), sum(r[5] for r in today)
         since = "today" if first.hour == 0 and first.minute < 5 else f"since {first:%-I:%M %p}"

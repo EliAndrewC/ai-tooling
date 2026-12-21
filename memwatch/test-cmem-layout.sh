@@ -15,11 +15,12 @@ P
 }
 export NO_COLOR=1
 fake 35 2; o=$(./disk-activity.py "$T" diagram)
-has "stall is named" "read drive .* 35 ms STALL" "$o"; has "write delay has its own levels" "write drive .* 105 ms STALL" "$o"
-has "image delay apart" "read diagram .* 35 ms STALL" "$o"; has "image write delay" "write diagram .* 4.0 ms good" "$o"; has "write rate" "40 MB/s" "$o"; has "image share" "(diagram 75%)" "$o"
-ok "stall only at the right end" "$(grep 'read drive' <<< "$o" | grep -oE '▁+█+' | sed 's/▁//g' | wc -m)" "$([ 1 ] && echo 4)"
+has "stall is named" "drive read .* 35 ms STALL" "$o"; has "write delay has its own levels" "drive write .* 105 ms STALL" "$o"
+has "image delay apart" "diagram read .* 35 ms STALL" "$o"; ok "grouped by place: drive read, drive write, diagram read, diagram write" "$(./disk-activity.py "$T" diagram | grep -oE '(drive|diagram) (read|write)' | paste -sd,)" "drive read,drive write,diagram read,diagram write"
+has "image write delay" "diagram write .* 4.0 ms good" "$o"; has "write rate" "40 MB/s" "$o"; has "image share" "(diagram 75%)" "$o"
+ok "stall only at the right end" "$(grep 'drive read' <<< "$o" | grep -oE '▁+█+' | sed 's/▁//g' | wc -m)" "$([ 1 ] && echo 4)"
 fake 12 2; o=$(./disk-activity.py "$T"); has "slow" "12 ms slow" "$o"; ok "no image, no image rows" "$(grep -c 'ms ' <<< "$o")" 2
-cut -f1-6 "$T/sysmon-$(date +%F).tsv" > "$T/x" && mv "$T/x" "$T/sysmon-$(date +%F).tsv"; has "older rows still count" "read drive .* 12 ms slow" "$(./disk-activity.py "$T" diagram 2>&1)"
+cut -f1-6 "$T/sysmon-$(date +%F).tsv" > "$T/x" && mv "$T/x" "$T/sysmon-$(date +%F).tsv"; has "older rows still count" "drive read .* 12 ms slow" "$(./disk-activity.py "$T" diagram 2>&1)"
 fake 1 300; has "stale log is said" "no recent figures" "$(./disk-activity.py "$T")"
 has "no log" "no recent figures" "$(./disk-activity.py "$T/none")"
 fake 35 2; ok "red in color" "$(NO_COLOR= ./disk-activity.py "$T" | grep -c '38;2;235;98;99')" 2
