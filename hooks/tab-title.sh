@@ -8,7 +8,9 @@
 #            needs your answer to go on (added 2026-10-01: the tab kept showing BUSY)
 #   BUSY   - working in the foreground right now
 #   BACKGROUND - the turn ended, but background work (a shell, a subagent, a
-#            monitor, a workflow) or a scheduled wakeup will bring it back
+#            monitor, a workflow) will bring it back
+#   PLANNED - "(✳) name": waiting for you, with only a one-shot scheduled job pending (Eli 2026-12-21:
+#            a reminder hours away made an idle tab look busy under the hourglass)
 #
 # Wired in ~/.claude/settings.json (with CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1 so
 # Claude Code does not overwrite it):
@@ -21,9 +23,9 @@
 #   PostToolUse       -> tab-title.sh busy   (the question was answered / the permission
 #                                             granted, so back to BUSY)
 #   Stop              -> tab-title.sh stop   (reads the hook's JSON: non-empty
-#                                             background_tasks or a ONE-SHOT cron ->
-#                                             BACKGROUND, otherwise IDLE; a recurring
-#                                             cron alone is IDLE, GM 2026-10-01)
+#                                             background_tasks -> BACKGROUND; else a
+#                                             ONE-SHOT cron -> PLANNED; otherwise IDLE;
+#                                             a recurring cron alone is IDLE, GM 2026-10-01)
 #
 # WHICH TAB (rewritten 2026-09-26 after two failures in one evening). A session is found by the
 # session_id in the hook's own input, looked up in Claude Code's session registry
@@ -85,6 +87,7 @@ ICON_IDLE="✳"
 ICON_BUSY="◐"
 ICON_ASK="❯"
 ICON_BACKGROUND="⏳"
+ICON_PLANNED="(✳)"
 
 SESSIONS_DIR="${TAB_TITLE_SESSIONS_DIR:-$HOME/.claude/sessions}"
 RUN_DIR="${TMPDIR:-/tmp}/tab-title-$(id -u)"
@@ -102,7 +105,7 @@ registry_name() {  # registry_name <pid> -> the tab's name in the registry, else
 
 # Bump when the watcher's code changes: a hook call replaces a running watcher of another version
 # (watchers live as long as their tab, which can be weeks).
-WATCH_VERSION=4
+WATCH_VERSION=5
 STALL_SECS="${TAB_TITLE_STALL_SECS:-1800}"
 STALL_CHECK_SECS="${TAB_TITLE_STALL_CHECK_SECS:-60}"
 export TAB_TITLE_CONFIG="${TAB_TITLE_CONFIG:-$HOME/.claude/tab-title.json}"
@@ -318,9 +321,10 @@ case "$state" in
     # Non-empty background_tasks, or a ONE-SHOT cron, = paused, not done. A RECURRING cron is not
     # (GM 2026-10-01): a periodic report - an hourly sweep update made with CronCreate - lives for
     # days, and between its firings the session is waiting on the GM, so it shows IDLE. A one-shot
-    # cron (a wakeup or a reminder) still shows BACKGROUND, as it will bring the session back.
+    # cron (a wakeup or a reminder) alone shows PLANNED (2026-12-21): it will bring the session back, but
+    # nothing runs now. Beside background work it is BACKGROUND.
     # A standing wake-up shell (the ignore list, e.g. make lane-wait) does not count.
-    if printf '%s' "$input" | python3 -c '
+    printf '%s' "$input" | python3 -c '
 import json, os, subprocess, sys
 DEFAULT_IGNORE = r"(^|[^[:alnum:]_-])lane-wait([^[:alnum:]_.-]|$)|l7r-gate(\.sh)? lane wait"
 def ignore_pattern():  # $TAB_TITLE_IGNORE_BG if set, else the config (re-read every time), else the default
@@ -344,11 +348,8 @@ except Exception:
     sys.exit(1)
 bg = [t for t in (d.get("background_tasks") or []) if not ignored(t)]
 crons = [c for c in (d.get("session_crons") or []) if not (isinstance(c, dict) and c.get("recurring"))]
-sys.exit(0 if bg or crons else 1)' 2>/dev/null; then
-      icon=$ICON_BACKGROUND
-    else
-      icon=$ICON_IDLE
-    fi ;;
+sys.exit(0 if bg else 2 if crons else 1)' 2>/dev/null
+    case $? in 0) icon=$ICON_BACKGROUND ;; 2) icon=$ICON_PLANNED ;; *) icon=$ICON_IDLE ;; esac ;;
 esac
 
 mkdir -p "$RUN_DIR" 2>/dev/null

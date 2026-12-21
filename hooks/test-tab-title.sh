@@ -94,7 +94,7 @@ out=$(stop 2>&1)
 sleep 0.3
 [ "$(titles)" = "⏳ E2E " ] && ok "Stop with a background shell shows the hourglass" || no "Stop with a background shell shows the hourglass" "($(titles))"
 read -r W V < "$RUN/$SESS.watch"; PIDS+=("$W")
-if ! kill -0 "$OLD" 2>/dev/null && [ "$V" = 4 ] && kill -0 "$W" 2>/dev/null; then ok "an old-version watcher is replaced"; else no "an old-version watcher is replaced" "(watch file: $W $V)"; fi
+if ! kill -0 "$OLD" 2>/dev/null && [ "$V" = "$(sed -n "s/^WATCH_VERSION=//p" "$HOOK")" ] && kill -0 "$W" 2>/dev/null; then ok "an old-version watcher is replaced"; else no "an old-version watcher is replaced" "(watch file: $W $V)"; fi
 sleep 5
 [ "$(titles)" = "⏳ E2E ✳ E2E " ] && ok "the hook's watcher turns it to IDLE once stalled" || no "the hook's watcher turns it to IDLE once stalled" "($(titles))"
 stop; sleep 0.3
@@ -102,11 +102,16 @@ stop; sleep 0.3
 read -r W2 _ < "$RUN/$SESS.watch"
 [ "$W2" = "$W" ] && ok "a current watcher is kept" || no "a current watcher is kept"
 
-classify() {  # classify <background_tasks json> -> the icon the real hook titles the E2E tab with
-  printf '{"session_id":"e2e","hook_event_name":"Stop","scratchpad_dir":"%s","background_tasks":%s,"session_crons":[]}' \
-    "$T/proj/scratchpad" "$1" | bash "$HOOK" stop
+classify() {  # classify <background_tasks json> [session_crons json] -> the icon the real hook titles the E2E tab with
+  printf '{"session_id":"e2e","hook_event_name":"Stop","scratchpad_dir":"%s","background_tasks":%s,"session_crons":%s}' \
+    "$T/proj/scratchpad" "$1" "${2:-[]}" | bash "$HOOK" stop
   sleep 0.3; titles | awk '{print $(NF-1)}'
 }
+# PLANNED (2026-12-21): a one-shot job alone is "(✳)"; beside work, the hourglass; a recurring one alone, IDLE.
+[ "$(classify "[]" '[{"id":"c","recurring":false}]')" = "(✳)" ] && ok "a one-shot cron alone is PLANNED" || no "a one-shot cron alone is PLANNED" "($(titles))"
+[ "$(classify "[$(lw w1 "$LANE")]" '[{"id":"c","recurring":false}]')" = "(✳)" ] && ok "a one-shot cron beside an ignored wait is PLANNED" || no "a one-shot cron beside an ignored wait is PLANNED"
+[ "$(classify "[$(lw w2 "cargo build")]" '[{"id":"c","recurring":false}]')" = ⏳ ] && ok "a one-shot cron beside work keeps the hourglass" || no "a one-shot cron beside work keeps the hourglass"
+[ "$(classify "[]" '[{"id":"c","recurring":true}]')" = ✳ ] && ok "a recurring cron alone is IDLE" || no "a recurring cron alone is IDLE"
 [ "$(classify "[$(lw w1 "$LANE")]")" = ✳ ] && ok "make lane-wait alone is IDLE" || no "make lane-wait alone is IDLE"
 [ "$(classify "[$(lw w1 "scripts/gates/l7r-gate.sh lane wait")]")" = ✳ ] && ok "l7r-gate lane wait alone is IDLE" || no "l7r-gate lane wait alone is IDLE"
 [ "$(classify "[$(lw w1 "$LANE"),$(lw w2 "cargo build")]")" = ⏳ ] && ok "other work beside lane-wait keeps the hourglass" || no "other work beside lane-wait keeps the hourglass"
