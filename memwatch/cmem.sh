@@ -50,10 +50,13 @@ gb() { awk -v b="$1" 'BEGIN{printf "%5.1f", b/1073741824}'; }
 . "$(dirname "$(readlink -f "$0")")/memlib.sh"  # inuse <cgroup dir>
 claudes() {  # "3 sessions" or "3 sessions + 2 headless": claude processes in a cgroup tree.
   # Sessions Eli started run in a terminal; ones a script launched (claude -p) have no tty.
-  local i=0 h=0 p rest
+  # Builtin reads only: a $(cat) per process forked ~1,100 times a run, 2 of cmem's 6 CPU-seconds (2026-12-21).
+  local i=0 h=0 p rest comm
   for p in $(cat $(find "$1" -name cgroup.procs 2>/dev/null) 2>/dev/null); do
-    [ "$(cat /proc/$p/comm 2>/dev/null)" = claude ] || continue
-    rest=$(sed 's/.*) //' /proc/$p/stat 2>/dev/null) || continue
+    comm=""; { read -r comm < /proc/$p/comm; } 2>/dev/null
+    [ "$comm" = claude ] || continue
+    { read -r rest < /proc/$p/stat; } 2>/dev/null || continue
+    rest=${rest##*) }
     set -- $rest  # $5 is tty_nr; 0 means no controlling terminal
     if [ "${5:-0}" != 0 ]; then i=$((i + 1)); else h=$((h + 1)); fi
   done
