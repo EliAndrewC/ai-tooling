@@ -159,14 +159,15 @@ read -r m_free m_file < <(awk '{v[$1]=$2} END{printf "%.0f %.0f\n", v["MemFree:"
 h_cache=$(( m_file - cache )); (( h_cache < 0 )) && h_cache=0
 h_used=$(( host_total - raw - m_free - h_cache )); (( h_used < 0 )) && h_used=0
 txt=""; pie_args=("$h_used:7" "$h_cache:light" "$m_free:gray")
-# The pie's total first, then how it's worked out (Eli, 2026-12-21); same figure as "= not in containers" below.
+# The pie's total first, then how it's worked out (Eli, 2026-12-21); same figure as "= total" below.
 # Worked from the rounded figures, so the subtraction shown adds up (15.1 - 9.0 read 6.0 when rounded on its own).
 h_tot=$(gb "$host_total" | tr -d ' '); h_cont=$(gb "$raw" | tr -d ' '); h_not=$(awk -v a="$h_tot" -v b="$h_cont" 'BEGIN{printf "%.1f", a - b}')
 add "Laptop RAM: %s GB (%s GB - %s GB held by the containers)\n" "$h_not" "$h_tot" "$h_cont"
-add "@@1;%-20s %s GB   (desktop, apps, system)\n" "in use" "$(gb "$h_used")"
-add "@@2;%-20s %s GB   (freed when needed)\n" "+ caches" "$(gb "$h_cache")"
-add "@@3;%-20s %s GB\n" "+ free" "$(gb "$m_free")"
-add "  %-20s %5s GB\n" "= not in containers" "$h_not"
+add "@@1;%-9s %s GB   (desktop, apps)\n" "in use" "$(gb "$h_used")"
+add "@@2;%-9s %s GB   (freeable)\n" "+ caches" "$(gb "$h_cache")"
+add "@@3;%-9s %s GB\n" "+ free" "$(gb "$m_free")"
+# Short labels and notes: with all pies 20 wide (10 rows) this block must fit beside the containers one at 141 (2026-12-21).
+add "  %-9s %5s GB\n" "= total" "$h_not"
 # RAM is the limit when programs wait for it, not when a cap says it could be. From 373,000 sysmon samples to 2026-12-19:
 # with 5 GB or more available the share of time anything waited for memory was 0% (median); under 3 GB 5%, under 2 GB 9%.
 # avg60, so one short wait doesn't turn the line red.
@@ -176,7 +177,7 @@ desk_stall=${CMEM_DESK_STALL:-$(some60 "$UM/session.slice" "$UM/app.slice")}
 cont_stall=${CMEM_CONT_STALL:-$(some60 "$SLICE")}
 h_avail="$(gb "$host_avail") GB"
 if (( host_avail < 2147483648 )); then h_avail="$RED$h_avail$OFF"; elif (( host_avail < 3221225472 )); then h_avail="$ORANGE$h_avail$OFF"; fi
-add "  %-20s %s   (whole laptop)\n" "AVAILABLE" "$h_avail"
+add "  %-9s %s   (whole laptop)\n" "AVAILABLE" "$h_avail"
 B_HOST=$(printf '%s' "$txt" | pie "${pie_args[@]}")
 host_gb="$(gb "$host_avail" | tr -d ' ') GB"
 if over "$desk_stall" 5; then
@@ -204,7 +205,7 @@ txt=""; pie_args=()
 add "CPU (%s threads, over the last %s s)\n" "$ncpu" "$(awk -v u=$((T1 - T0)) 'BEGIN{printf "%.1f", u/1000000}')"
 # Load with one decimal: "100.50" pushed the CPU block 1 column too wide to sit beside disk activity at 141, and the
 # stacked layout ran past the 41-line window (2026-12-21). CMEM_LOADAVG: a fake /proc/loadavg for the tests.
-add "  %-20s %s busy   (load %s)\n" "laptop" "$(pct "$busy")" "$(awk '{printf "%.1f %.1f %.1f", $1, $2, $3}' "${CMEM_LOADAVG:-/proc/loadavg}")"
+add "  %-20s %s busy, load %s\n" "laptop" "$(pct "$busy")" "$(awk '{printf "%.1f %.1f %.1f", $1, $2, $3}' "${CMEM_LOADAVG:-/proc/loadavg}")"
 for d in $(scopes); do
   id=${d##*/libpod-}; id=${id%.scope}; n=${NAME[$id]:-${id:0:12}}
   c=$(share "$d") || continue
@@ -246,7 +247,7 @@ d_whole=$d_size; d_size=$(( d_size - img_mb )); d_used=$(( d_used - img_mb ))
 txt=$(awk -v s="$d_size" -v w="$d_whole" -v u="$d_used" -v a="$d_avail" -v i="$img_mb" 'BEGIN{
   if (i > 0) printf "Laptop disk (%.0f GB, less %.0f GB of disk images shown on their own)\n", w/1024, i/1024
   else printf "Laptop disk (%.0f GB)\n", w/1024
-  printf "  %-9s %5.1f GB used, %.1f GB free (%.0f%% free)\n", "laptop", u/1024, a/1024, 100*a/(u+a) }')
+  printf "  %-9s %5.1f GB used, %.1f GB free (%.0f%%)\n", "laptop", u/1024, a/1024, 100*a/(u+a) }')
 if [ ! -s "$HIST" ]; then
   B_DISK="$txt"
   note "no per-container disk figures yet (written hourly). Run one now: systemctl --user start cdisk-scan; see ~/ai-tooling/memwatch/CLAUDE.md"
@@ -280,21 +281,19 @@ else
       for (i = 1; i <= NR; i++) if (ts[i] == L && nm[i] !~ /^_|^checkout:|^image:/) order[++n] = nm[i]
       # Split what df said at the scan, not now: else everything written since lands in "everything else".
       printf "  %-9s %+5.1f GB since the scan %s ago\n", "change", (used - v[L, "_used"]) / 1024, (now - L < 5400) ? int((now - L) / 60) " min" : sprintf("%.0f h", (now - L) / 3600)
-      # The inside/checkout split only when a container has a checkout on this disk (none since the diagram moved to its image).
-      for (i = 1; i <= n; i++) if ((L, "checkout:" order[i]) in v) split_cols = 1
-      W = split_cols ? 47 : 29
-      if (split_cols) printf "  %-27s %9s %9s %9s %8s %8s\n", "at the scan, in GB", "inside", "checkout", "total", "1 h", "1 day"
-      else printf "  %-29s %9s %8s %8s\n", "at the scan, in GB", "total", "1 h", "1 day"
+      # Total per container only (its layer + its checkout), and short labels, so the disk image fits beside this block at
+      # 141 columns (Eli, 2026-12-21: the inside/checkout columns and "old layers" / "(your files)" were not worth a row).
+      W = 18
+      printf "  %-" (W - 2) "s %9s %8s %8s\n", "at the scan, GB", "total", "1 h", "1 day"
       for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)  # biggest first
         if (total(L, order[j]) > total(L, order[i])) { t = order[i]; order[i] = order[j]; order[j] = t }
       for (i = 1; i <= n; i++) {
         k = order[i]; c = "checkout:" k; a = total(L, k)
-        mid = split_cols ? sprintf("%-27s %s %s", k, gb(v[L, k]), ((L, c) in v) ? gb(v[L, c]) : sprintf("%9s", "-")) : k
-        printf "%s%-" W "s %s %s %s\n", slice(a, (k in slot) ? slot[k] : 0), mid, gb(a), diff(h, a, total(h, k)), diff(d, a, total(d, k))
+        printf "%s%-" W "s %s %s %s\n", slice(a, (k in slot) ? slot[k] : 0), k, gb(a), diff(h, a, total(h, k)), diff(d, a, total(d, k))
       }
-      printf "%s%-" W "s %s %s %s\n", slice(v[L, "_images"], 6), "container images, old layers", gb(v[L, "_images"]), diff(h, v[L, "_images"], past(h, "_images")), diff(d, v[L, "_images"], past(d, "_images"))
+      printf "%s%-" W "s %s %s %s\n", slice(v[L, "_images"], 6), "container images", gb(v[L, "_images"]), diff(h, v[L, "_images"], past(h, "_images")), diff(d, v[L, "_images"], past(d, "_images"))
       a = rest(L)
-      printf "%s%-" W "s %s %s %s\n", slice(a, 7), "everything else (your files)", gb(a), diff(h, a, rest(h)), diff(d, a, rest(d))
+      printf "%s%-" W "s %s %s %s\n", slice(a, 7), "everything else", gb(a), diff(h, a, rest(h)), diff(d, a, rest(d))
       printf "%s%-" W "s %s\n", slice(avail, "gray"), "free (now)", gb(avail)
       print "PIE" pie
     }

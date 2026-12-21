@@ -59,7 +59,9 @@ Test without the real slice: a copy of `pacat` named `chrome` (`chrome --record 
 under that and the whole output under 41 lines). `--watch` also cuts each frame to the window's height (`fit-frame.py`, keeping the NOTE/WARNING lines and saying how
 many lines were cut), so the top never scrolls away; its size comes from `stty size </dev/tty` (`tput lines` in `$( )`
 fell back to 24). The CPU/disk-activity row is ~1 column from stacking at 141: one more digit (load 100.50, 2026-12-21)
-stacked it and ran to 48 lines, hence the one-decimal load. `test-cmem-layout.sh` pins both, else one under the other: laptop RAM without the containers | containers'
+stacked it and ran to 48 lines, hence the one-decimal load. `test-cmem-layout.sh` pins both. Every pie is one size, 20 columns by 10 rows (`pie.py` DIAMETER; Eli 2026-12-21: same size
+everywhere, two rows bigger than the old 16); the short labels ("= total", "busy, load", "(36%)") are what keep the three
+pairs within 141 columns at that size, else one under the other: laptop RAM without the containers | containers'
 RAM; CPU | disk activity; laptop disk | disk image. `beside.py` does it; NOTE lines go under everything. Piped output is
 always one column, without color.
 
@@ -98,10 +100,10 @@ Test: `podman exec <c> timeout 5 sh -c 'while :; do :; done'` shows as 100/threa
 
 ## `cmem` Disk section and `cdisk-scan` (2026-11-25)
 
-`cmem` also prints the disk: live `df` (used, free, % free), then per container "inside" (its writable layer: what
-it wrote outside its bind mounts: `/tmp`, `~/.cache`) and "checkout" (the repo folder on the host that it works in,
-since 2026-12-16), with the total's change over ~1 h and ~1 day, "container images + unused old layers", and
-"everything else" (host files, system; the checkouts are taken off). The checkout counts whole, untracked build
+`cmem` also prints the disk: live `df` (used, free, % free), then per container its total (its writable layer: what
+it wrote outside its bind mounts, `/tmp`, `~/.cache`; plus the repo checkout on the host it works in, since 2026-12-16;
+the inside/checkout columns were dropped 2026-12-21 to fit the disk image beside it), with the change over ~1 h and
+~1 day, "container images" (with unused old layers), and "everything else" (host files, system; checkouts taken off). The checkout counts whole, untracked build
 caches included: one project keeps 200+ GB of Rust build cache there only so it survives a container rebuild.
 The split comes from what `df` said at the scan, with growth since on its own line, since a build cache moves
 by GBs an hour and that drift would otherwise land in "everything else". Deltas show `-` until a reference scan has the

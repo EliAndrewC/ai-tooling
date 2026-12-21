@@ -50,6 +50,11 @@ ok "fit: short frame untouched" "$(printf 'a\nb\n' | ./fit-frame.py 41 | paste -
 ok "worst case fits 141x41 (all warnings)" "$(COLUMNS=141 CMEM_TTY=1 CMEM_MEMINFO=$(mem 1500002) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | ./fit-frame.py 41 | wc -l | awk '{print ($1<=40)}')" 1
 printf '199.99 199.99 199.99 9/999 99999\n' > "$T/loadavg"
 ok "load in the hundreds keeps 141x41 side by side (no cut)" "$(COLUMNS=141 CMEM_TTY=1 CMEM_LOADAVG="$T/loadavg" CMEM_MEMINFO=$(mem 1500003) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | wc -l | awk '{print ($1<=41)}')" 1
+# One pie size (2026-12-21): a 2-row block and a 9-row block both get a 20-wide, 10-row pie.
+pw() { NO_COLOR= COLUMNS=200 python3 ./pie.py 1:1 1:2 | sed 's/\x1b\[[0-9;]*m//g' | python3 -c "import sys; L=sys.stdin.read().split(chr(10))[1:]; print(len([l for l in L if l[:20].strip()]), max(len(l[:20].rstrip()) for l in L))"; }
+ok "pie size: short block" "$(printf 'h\n@@1;a\n@@2;b\n' | pw)" "10 20"
+ok "pie size: tall block" "$(printf 'h\n@@1;a\n@@2;b\nc\nd\ne\nf\ng\nh\ni\n' | pw)" "10 20"
+ok "141 columns: everything side by side" "$(COLUMNS=141 CMEM_TTY=1 ./cmem.sh 2>&1 | grep -cE 'Laptop RAM:.*Claude containers|CPU \(.*Disk activity|Laptop disk.*Disk image')" 3
 ok "a warning replaces the note" "$(grep -c 'could become' "$T/waiting")" 0
 ok "warning is red" "$(grep -c $'\e\\[1;38;2;255;85;85mWARNING' "$T/color")" 1
 ok "no shell errors" "$(cat "$T"/{could,waiting,out,fine,cont,color} | grep -c 'cmem.sh: line')" 0

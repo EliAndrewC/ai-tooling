@@ -22,6 +22,7 @@ GRAY, LIGHT = "#4a4a4a", "#b8a98a"
 MARK = re.compile(r"@@(\d+);")
 WIDTH_RE = re.compile(r"\x1b\[[0-9;]*m")
 NOTE = re.compile(r"   \(.*\)$")
+DIAMETER = 20
 
 
 def rgb(h):
@@ -99,8 +100,9 @@ def main(argv):
     # Width of the text, not counting a trailing "   (note)": in a narrow terminal only a note wraps.
     width = max((len(NOTE.sub("", WIDTH_RE.sub("", MARK.sub("  ", l)))) for l in lines[1:]), default=0)
     term = max(int(os.environ.get("COLUMNS") or 0) or shutil.get_terminal_size((80, 24)).columns, min_cols)
-    # Diameter: the rows under the header line, two pixels each, 12..24 columns.
-    diameter = max(12, min(24, 2 * (len(lines) - 1)))
+    # One size for every pie (Eli, 2026-12-21: pies side by side at different sizes looked wrong), 20 columns and 10
+    # text rows ("two rows bigger" than the CPU pie's 16). A block with fewer rows gets blank rows under its text.
+    diameter = DIAMETER
     show = bool(values) and sum(values) > 0 and not os.environ.get("NO_COLOR") and term >= width + 2 + diameter
 
     def swatch(m):
