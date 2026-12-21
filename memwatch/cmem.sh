@@ -159,11 +159,14 @@ read -r m_free m_file < <(awk '{v[$1]=$2} END{printf "%.0f %.0f\n", v["MemFree:"
 h_cache=$(( m_file - cache )); (( h_cache < 0 )) && h_cache=0
 h_used=$(( host_total - raw - m_free - h_cache )); (( h_used < 0 )) && h_used=0
 txt=""; pie_args=("$h_used:7" "$h_cache:light" "$m_free:gray")
-add "Laptop RAM: %s GB, less %s GB held by the containers\n" "$(gb "$host_total" | tr -d ' ')" "$(gb "$raw" | tr -d ' ')"
+# The pie's total first, then how it's worked out (Eli, 2026-12-21); same figure as "= not in containers" below.
+# Worked from the rounded figures, so the subtraction shown adds up (15.1 - 9.0 read 6.0 when rounded on its own).
+h_tot=$(gb "$host_total" | tr -d ' '); h_cont=$(gb "$raw" | tr -d ' '); h_not=$(awk -v a="$h_tot" -v b="$h_cont" 'BEGIN{printf "%.1f", a - b}')
+add "Laptop RAM: %s GB (%s GB - %s GB held by the containers)\n" "$h_not" "$h_tot" "$h_cont"
 add "@@1;%-20s %s GB   (desktop, apps, system)\n" "in use" "$(gb "$h_used")"
 add "@@2;%-20s %s GB   (freed when needed)\n" "+ caches" "$(gb "$h_cache")"
 add "@@3;%-20s %s GB\n" "+ free" "$(gb "$m_free")"
-add "  %-20s %s GB\n" "= not in containers" "$(gb $(( host_total - raw )))"
+add "  %-20s %5s GB\n" "= not in containers" "$h_not"
 # RAM is the limit when programs wait for it, not when a cap says it could be. From 373,000 sysmon samples to 2026-12-19:
 # with 5 GB or more available the share of time anything waited for memory was 0% (median); under 3 GB 5%, under 2 GB 9%.
 # avg60, so one short wait doesn't turn the line red.
