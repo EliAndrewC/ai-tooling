@@ -102,7 +102,7 @@ def main(logdir, image=""):
         a, b = graph(vals, max(peak, FLOOR), lambda v: color)
         print(f"  {'':13} {a}  peak {peak:.0f} MB/s")
         print(f"  {name:13} {b} {last[i] / last[1]:4.0f} MB/s")
-    print("  delay per read or write; worst of the 10 min in ( )")
+    print("  delay per read or write, ms; worst of the 10 min in ( )")
     ms = lambda v: f"{v:.1f}" if v < 9.95 else f"{v:.0f}"
     # Grouped by place, then read/write, so the words line up (Eli, 2026-12-21): drive read, drive write, diagram read...
     rows = [("read", "drive", 4), ("write", "drive", 6), ("read", image, 7), ("write", image, 8)]
