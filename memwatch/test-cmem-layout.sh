@@ -37,6 +37,8 @@ has "desktop waits for RAM: a warning" "WARNING: laptop RAM is the bottleneck" "
 has "nearly out of RAM: a warning" "WARNING: the laptop is nearly out" "$(cat "$T/out")"
 has "containers wait for RAM: a warning" "WARNING: the containers are short" "$(cat "$T/cont")"
 ok "plenty of RAM: nothing said" "$(grep -cE '(NOTE|WARNING).*RAM' "$T/fine")" 0
+# 2026-12-21: a fixed 12-wide name column ran a 13-letter name into its "(0.4 GB"; only bites while such a container runs.
+ok "container name never runs into its (" "$(grep -cE '^ +[a-z][a-z0-9_.-]*\([0-9.]+ GB' "$T/fine")" 0
 ok "a warning replaces the note" "$(grep -c 'could become' "$T/waiting")" 0
 ok "warning is red" "$(grep -c $'\e\\[1;38;2;255;85;85mWARNING' "$T/color")" 1
 ok "no shell errors" "$(cat "$T"/{could,waiting,out,fine,cont,color} | grep -c 'cmem.sh: line')" 0

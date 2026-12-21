@@ -125,13 +125,15 @@ else
   add "Claude containers: no cap set, %s\n" "$(claudes "$SLICE")"
 fi
 add "  %-16s %s GB\n" "in use" "$(gb "$used")"
+# Name column as wide as the longest container name: a fixed 12 ran a 13-letter name into its "(" (2026-12-21).
+nw=7; for n in "${NAME[@]}"; do [ ${#n} -gt $nw ] && nw=${#n}; done
 for d in "$SLICE"/libpod-*.scope; do
   [ -d "$d" ] || continue
   case "$d" in */libpod-conmon-*) continue ;; esac
   id=${d##*/libpod-}; id=${id%.scope}
   m=$(inuse "$d") || continue
   n=${NAME[$id]:-${id:0:12}}; pie_args+=("$m:${SLOT[$n]:-0}")
-  add "  @@%s;%-12s(%s GB, %s)\n" "${#pie_args[@]}" "$n" "$(gb "$m" | tr -d ' ')" "$(claudes "$d")"
+  add "  @@%s;%-${nw}s (%s GB, %s)\n" "${#pie_args[@]}" "$n" "$(gb "$m" | tr -d ' ')" "$(claudes "$d")"
 done
 pie_args+=("$cache:light")
 add "@@%s;%-16s %s GB\n" "${#pie_args[@]}" "+ caches" "$(gb "$cache")"
