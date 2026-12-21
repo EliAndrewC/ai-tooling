@@ -56,6 +56,9 @@ instead of `chat:submit` (`mod/hooks/shift-enter.mjs`). Same on the host and in 
 
 - **It fails toward submitting:** no mod in the session, service stopped, or no answer within the engine's 50 ms
   (a session that stalls right then can still submit; nothing in the mod can extend that).
+  Claude Code shows this as `voice-corrections: ui.key hook skipped: ran past its 50ms budget`: a plain Enter is
+  unaffected, a Shift+Enter at that moment submits. Its rate tracks host load (2026-12-20: about 1 a day all week, 7 in
+  the hour the CPU sat at 100 C and throttled); the fix is the load, not the hook.
   The unit deletes `shift` and `voice-keys` when the service stops, so a crash with Shift down can't block submitting.
 - **No "Shift was released a moment ago" window:** prompts end in `?` and `!`, and those would stop submitting.
 - **Always available:** Alt+Enter and Ctrl+J.
