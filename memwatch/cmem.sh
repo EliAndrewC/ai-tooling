@@ -32,7 +32,10 @@ if [ "${1:-}" = "-w" ] || [ "${1:-}" = "--watch" ]; then
     trap 'exit 130' INT TERM
   fi
   while :; do
-    frame=$(COLUMNS=$(tput cols 2>/dev/null || echo 80) CMEM_TTY=1 "$0" 2>&1)
+    # The window's size from the terminal itself: `tput lines` inside $( ) can fall back to 24 (2026-12-21).
+    read -r rows cols < <(stty size </dev/tty 2>/dev/null) || true
+    # Cut to the window's height (fit-frame.py): a taller frame scrolls the RAM sections off the top.
+    frame=$(COLUMNS=${cols:-$(tput cols 2>/dev/null || echo 80)} CMEM_TTY=1 "$0" 2>&1 | python3 "$(dirname "$(readlink -f "$0")")/fit-frame.py" "${rows:-41}")
     printf '\e[H%s\e[K\e[J' "${frame//$'\n'/$'\e[K\n'}"
     sleep "$secs"
   done
@@ -196,7 +199,9 @@ pct() { printf "%3d%%" $(( ($1 + 5) / 10 )); }
 busy=$(( TOT1 > TOT0 ? (BUSY1 - BUSY0) * 1000 / (TOT1 - TOT0) : 0 ))
 txt=""; pie_args=()
 add "CPU (%s threads, over the last %s s)\n" "$ncpu" "$(awk -v u=$((T1 - T0)) 'BEGIN{printf "%.1f", u/1000000}')"
-add "  %-20s %s busy   (load %s)\n" "laptop" "$(pct "$busy")" "$(cut -d' ' -f1-3 /proc/loadavg)"
+# Load with one decimal: "100.50" pushed the CPU block 1 column too wide to sit beside disk activity at 141, and the
+# stacked layout ran past the 41-line window (2026-12-21). CMEM_LOADAVG: a fake /proc/loadavg for the tests.
+add "  %-20s %s busy   (load %s)\n" "laptop" "$(pct "$busy")" "$(awk '{printf "%.1f %.1f %.1f", $1, $2, $3}' "${CMEM_LOADAVG:-/proc/loadavg}")"
 for d in $(scopes); do
   id=${d##*/libpod-}; id=${id%.scope}; n=${NAME[$id]:-${id:0:12}}
   c=$(share "$d") || continue

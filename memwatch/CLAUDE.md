@@ -56,7 +56,10 @@ Test without the real slice: a copy of `pacat` named `chrome` (`chrome --record 
 ## `cmem` pie charts (2026-12-18)
 
 **Layout (2026-12-19):** two blocks to a row when the terminal is wide enough (Eli's window is 141x41; keep the widest line
-under that and the whole output under 41 lines), else one under the other: laptop RAM without the containers | containers'
+under that and the whole output under 41 lines). `--watch` also cuts each frame to the window's height (`fit-frame.py`, keeping the NOTE/WARNING lines and saying how
+many lines were cut), so the top never scrolls away; its size comes from `stty size </dev/tty` (`tput lines` in `$( )`
+fell back to 24). The CPU/disk-activity row is ~1 column from stacking at 141: one more digit (load 100.50, 2026-12-21)
+stacked it and ran to 48 lines, hence the one-decimal load. `test-cmem-layout.sh` pins both, else one under the other: laptop RAM without the containers | containers'
 RAM; CPU | disk activity; laptop disk | disk image. `beside.py` does it; NOTE lines go under everything. Piped output is
 always one column, without color.
 

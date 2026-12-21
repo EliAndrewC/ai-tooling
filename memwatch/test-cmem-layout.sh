@@ -39,6 +39,16 @@ has "containers wait for RAM: a warning" "WARNING: the containers are short" "$(
 ok "plenty of RAM: nothing said" "$(grep -cE '(NOTE|WARNING).*RAM' "$T/fine")" 0
 # 2026-12-21: a fixed 12-wide name column ran a 13-letter name into its "(0.4 GB"; only bites while such a container runs.
 ok "container name never runs into its (" "$(grep -cE '^ +[a-z][a-z0-9_.-]*\([0-9.]+ GB' "$T/fine")" 0
+# Height: Eli's window is 141x41, and --watch must never scroll the top away (2026-12-21).
+tall=$(printf 'top\n%s\n\nNOTE: a\n  WARNING: b\n' "$(seq 1 60)")
+ok "fit: as tall as the window" "$(./fit-frame.py 41 <<< "$tall" | wc -l)" 40
+ok "fit: top kept" "$(./fit-frame.py 41 <<< "$tall" | head -1)" "top"
+ok "fit: warnings kept" "$(./fit-frame.py 41 <<< "$tall" | tail -2 | paste -sd,)" "NOTE: a,  WARNING: b"
+has "fit: says what was cut" "lines below cut to fit" "$(./fit-frame.py 41 <<< "$tall")"
+ok "fit: short frame untouched" "$(printf 'a\nb\n' | ./fit-frame.py 41 | paste -sd,)" "a,b"
+ok "worst case fits 141x41 (all warnings)" "$(COLUMNS=141 CMEM_TTY=1 CMEM_MEMINFO=$(mem 1500002) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | ./fit-frame.py 41 | wc -l | awk '{print ($1<=40)}')" 1
+printf '199.99 199.99 199.99 9/999 99999\n' > "$T/loadavg"
+ok "load in the hundreds keeps 141x41 side by side (no cut)" "$(COLUMNS=141 CMEM_TTY=1 CMEM_LOADAVG="$T/loadavg" CMEM_MEMINFO=$(mem 1500003) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | wc -l | awk '{print ($1<=41)}')" 1
 ok "a warning replaces the note" "$(grep -c 'could become' "$T/waiting")" 0
 ok "warning is red" "$(grep -c $'\e\\[1;38;2;255;85;85mWARNING' "$T/color")" 1
 ok "no shell errors" "$(cat "$T"/{could,waiting,out,fine,cont,color} | grep -c 'cmem.sh: line')" 0
