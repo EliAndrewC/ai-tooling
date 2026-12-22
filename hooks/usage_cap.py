@@ -309,7 +309,7 @@ def statusline(payload):
     if b:
         parts.append(f"goal cap {b['cap']:g}%")
     # No `ctx <n>%` (Eli, 2026-12-05: "doesn't need to be there ... get rid of it to make room for the rest of this").
-    pages = _pages(payload)
+    pages, project = _fold_researchers(_pages(payload), project)
     if pages:
         parts.append(pages)
     if project:
@@ -323,6 +323,21 @@ def statusline(payload):
     print(full)
 
 
+def _fold_researchers(pages, project):
+    """(the researchers' own part or None, the project segment). A project segment that opens with a builders count takes
+    the researchers into it: `8 + 1doc / 8 builders` -> `8 + 1doc + 1res / 8 builders` (Eli, 2026-12-22), leaving only a
+    QUIET or DEAD warning as a part of its own. Without such a segment (another project, or it failed or was slow) the
+    count stands alone: `1 researcher`."""
+    if not pages:
+        return None, project
+    n, warning = pages
+    m = BUILDERS.match(project or "")
+    if m:
+        return (f"researcher {warning}" if warning else None), f"{m[1]} + {n}res{project[m.end(1):]}"
+    return f"{n} researcher{'' if n == 1 else 's'}" + (f" · {warning}" if warning else ""), project
+
+
+BUILDERS = re.compile(r"(\d+(?: \+ \d+[A-Za-z]+)*) / \d+ builders?\b")
 STATUS_WIDTH = 135  # characters Eli sees on one row (2026-12-05: his own example line, 135); past it the front parts go
 SEGMENT_TIMEOUT = 0.5  # seconds a project's status segment may take before it is skipped for that redraw
 # The most characters of a project's segment shown. 120 cut the diagram's 124-character lane segment mid-word
@@ -438,12 +453,13 @@ def _runner_work(log):
 
 
 def _pages(payload):
-    """The page-session segment (Eli, 2026-11-24): `make page-session` queues run as detached headless sessions the
-    interface cannot list, so a window waiting on one looked frozen. For a queue started in this session's repository that
-    has not ended: which brief is running and how long since that session (or a subagent of it) last wrote. Reads the
-    queue's run log (`.git/page-sessions/run-*.log`: started / ended / continued lines, `ALL DONE` at the end) and the
-    running session's transcript; needs `statusLine.refreshInterval`, since an idle window redraws on nothing else.
-    Never raises: any error shows no segment."""
+    """The page sessions, as (how many queues are live, a QUIET / DEAD warning or None); None when there are none (Eli,
+    2026-11-24): `make page-session` queues run as detached headless sessions the interface cannot list, so a window
+    waiting on one looked frozen. For a queue started in this session's repository that has not ended: which brief is
+    running and how long since that session (or a subagent of it) last wrote. Reads the queue's run log (`.git/page-
+    sessions/run-*.log`: started / ended / continued lines, `ALL DONE` at the end) and the running session's transcript;
+    needs `statusLine.refreshInterval`, since an idle window redraws on nothing else. Never raises: any error shows no
+    segment."""
     try:
         cwd = (payload.get("workspace") or {}).get("current_dir") or payload.get("cwd") or ""
         if not cwd:
@@ -495,15 +511,14 @@ def _pages(payload):
         # A count, not a brief (Eli, 2026-12-13: "I'd prefer it to be simpler, e.g. `2 researchers`"): each live queue is one
         # top-level research session; its own subagents (source readers, search passes) are not counted. A dead or quiet
         # queue still says so, the worst one's minutes.
-        n = len(live)
-        seg = f"{n} researcher" + ("" if n == 1 else "s")
+        # `_fold_researchers` words the count.
         dead = [idle for idle, log in live if idle >= 60 and not _runner_alive(log)]
         quiet = [idle for idle, log in live if idle >= PAGES_QUIET]
         if dead:
-            return f"{seg} · DEAD {max(dead) // 60}m (its runner is gone: start it again)"
+            return len(live), f"DEAD {max(dead) // 60}m (its runner is gone: start it again)"
         if quiet:
-            return f"{seg} · QUIET {max(quiet) // 60}m"
-        return seg
+            return len(live), f"QUIET {max(quiet) // 60}m"
+        return len(live), None
     except Exception:
         return None
 

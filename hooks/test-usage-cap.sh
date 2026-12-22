@@ -253,6 +253,32 @@ check "a session in a worktree: its subagent's write counts" '1 researcher$' "$(
 rm -r "$WDIR/sidW"
 check "a session in a worktree, quiet: QUIET from its transcript" '1 researcher · QUIET 20m$' "$(pg)"
 
+# With the project's builders segment, the researchers join its count (2026-12-22); a warning keeps a part of its own
+mkdir -p "$REPO/scripts"; export USAGE_CAP_SEGMENT_CACHE="$REPO/cache"
+bseg() { printf '#!/bin/sh\necho "%s"\n' "$1" >"$REPO/scripts/statusline-segment"; chmod +x "$REPO/scripts/statusline-segment"; }
+FRONT='^Eli 7d 60% · cap 90% · '
+bseg '8 + 1doc / 8 builders · lane idle'
+check "quiet beside a builders count: folded, the warning kept" "${FRONT}researcher QUIET 20m · 8 \\+ 1doc \\+ 1res / 8 builders · lane idle\$" "$(pg)"
+mv "$FPROC/4242/cmdline" "$FPROC/saved"
+check "dead beside a builders count: folded, the warning kept" "${FRONT}researcher DEAD 20m \\(its runner is gone.* · 8 \\+ 1doc \\+ 1res / 8 builders" "$(pg)"
+mv "$FPROC/saved" "$FPROC/4242/cmdline"
+bseg "8 / 8 builders · $(printf 'x%.0s' $(seq 1 110))"
+check "past the width the warning stays with the segment" '^researcher QUIET 20m · 8 \+ 1res / 8 builders · x+$' "$(pg)"
+: >"$WDIR/sidW.jsonl"
+check "past the width, no warning: the segment alone" '^8 \+ 1res / 8 builders · x+$' "$(pg)"
+bseg '8 + 1doc / 8 builders · lane idle'
+check "a researcher joins the builders count" "${FRONT}8 \\+ 1doc \\+ 1res / 8 builders · lane idle\$" "$(pg)"
+printf 'started sidC s1-write.md\n' >"$RUN2"; : >"$TDIR/sidC.jsonl"
+check "several researchers join it" "${FRONT}8 \\+ 1doc \\+ 2res / 8 builders · lane idle\$" "$(pg)"
+rm "$RUN2" "$TDIR/sidC.jsonl"
+bseg '2 + 1LR / 3 builders, 5 queued'
+check "a capital suffix folds too" "${FRONT}2 \\+ 1LR \\+ 1res / 3 builders, 5 queued\$" "$(pg)"
+bseg 'lane idle'
+check "a segment with no builders count: the researcher stands alone" "${FRONT}1 researcher · lane idle\$" "$(pg)"
+rm "$RUN"; bseg '8 / 8 builders'
+check "no researcher: the builders count untouched" "${FRONT}8 / 8 builders\$" "$(pg)"
+unset USAGE_CAP_SEGMENT_CACHE
+
 # A project's status segment (2026-12-05): the nearest executable scripts/statusline-segment above the session's
 # directory adds its first line and drops the reset note; absent, failing or slow (past 0.5 s): no segment, the note kept.
 SEG=$(mktemp -d); mkdir -p "$SEG/repo/scripts" "$SEG/repo/sub" "$SEG/plain"
