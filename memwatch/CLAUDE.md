@@ -204,6 +204,9 @@ session whose job died with "Killed" / exit 137 then knows why, and doesn't just
   the shell, and it stops the real service too.
 - **Check it:** `systemctl --user status memwatch`, `ls ~/.claude/memwatch/events`, and
   `pgrep -af "memwatch-hook.sh wait"`, which lists the waiters of sessions paused on background work.
+- **Print mode:** the Stop waiter exits at once in a `claude -p`/`--print` session (it walks up to the `claude` process):
+  nobody can see a notice there, and a waiter kept finished headless diagram builders alive (2026-12-21). Test:
+  `hooks/test-memwatch-printmode.sh` (~20 s, own `MEMWATCH_DIR`).
 - **Turn off:** remove the `memwatch-hook.sh` entries from `~/.claude/settings.json` (a backup from
   before they were added is not kept in the repo), then `systemctl --user disable --now memwatch`.
 
