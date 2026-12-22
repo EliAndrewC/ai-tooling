@@ -9,7 +9,8 @@ a mis-transcription or one is spotted. Host: `voice-corrections ...` (on PATH). 
   voice-corrections add FROM TO [--near W ...] [--not-near W ...] [--window N] [--exact-case]
                     [--example "DICTATED => EXPECTED"] [--note TEXT]
   voice-corrections add-pattern REGEX TO [--flags i] [--example ...] [--note TEXT]
-  voice-corrections remove FROM_OR_REGEX
+  voice-corrections fillers WORD ... [--mid-only W ...]   strike these verbal tics (replaces the list; no words: show it)
+  voice-corrections remove FROM_OR_REGEX|fillers
   voice-corrections list [SEARCH]
   voice-corrections try "some dictated text"      what the mod would turn it into
   voice-corrections check                          validate the file and run every rule's examples
@@ -76,7 +77,7 @@ def save(config):
 
 
 def key(rule):
-    return rule.get("from") or rule.get("pattern")
+    return rule.get("from") or rule.get("pattern") or ("fillers" if rule.get("fillers") else None)
 
 
 def word_re(phrase):
@@ -124,7 +125,8 @@ def add_rule(rule):
         config = load()
         rules = [r for r in config["rules"] if key(r) != key(rule)]
         replaced = len(rules) != len(config["rules"])
-        rules.append(rule)
+        # Fillers go first, so "open, uh, role" is "open role" by the time the other rules look at it.
+        rules.insert(0, rule) if rule.get("fillers") else rules.append(rule)
         problems = idempotency_problems(rules)
         if problems:
             die("refused, not idempotent:\n  " + "\n  ".join(problems))
@@ -138,7 +140,7 @@ def add_rule(rule):
         finally:
             os.unlink(f.name)
         save(config)
-    print(("replaced" if replaced else "added") + f": {key(rule)} -> {rule['to']}")
+    print(("replaced" if replaced else "added") + f": {key(rule)} -> {rule.get('to', ' '.join(rule.get('fillers', []) + rule.get('mid_only', [])))}")
 
 
 def main():
@@ -159,6 +161,10 @@ def main():
     p.add_argument("--flags", default="i")
     p.add_argument("--example", action="append")
     p.add_argument("--note")
+    f = sub.add_parser("fillers")
+    f.add_argument("words", nargs="*")
+    f.add_argument("--mid-only", nargs="+", default=[])
+    f.add_argument("--example", action="append")
     r = sub.add_parser("remove")
     r.add_argument("key")
     lst = sub.add_parser("list")
@@ -187,6 +193,16 @@ def main():
         rule = {"pattern": args.pattern, "flags": args.flags, "to": args.to}
         if args.note:
             rule["note"] = args.note
+        if args.example:
+            rule["examples"] = parse_examples(args.example)
+        add_rule(rule)
+    elif args.cmd == "fillers":
+        if not args.words:
+            print(next((json.dumps(r) for r in load()["rules"] if r.get("fillers")), "no filler rule"))
+            return
+        rule = {"fillers": args.words}
+        if args.mid_only:
+            rule["mid_only"] = args.mid_only
         if args.example:
             rule["examples"] = parse_examples(args.example)
         add_rule(rule)

@@ -1,13 +1,14 @@
 // Applies Eli's voice-to-text corrections to a piece of dictated text. Pure functions, no mods API, so
 // node can test them directly (test-corrector.mjs) and register.js can import them.
 //
-// The rules come from ~/.claude/voice-corrections/corrections.json, in order. Three kinds:
+// The rules come from ~/.claude/voice-corrections/corrections.json, in order. Four kinds:
 //   { "from": "Asawa Ishii", "to": "Isawa Ishi" }        whole words, case-insensitive
 //   { "from": "role", "to": "roll", "near": [...], "not_near": [...], "window": 5 }
 //                                                         only when a `near` word/phrase is within
 //                                                         `window` words, and no `not_near` one is;
 //                                                         a phrase may include the word itself ("open role")
 //   { "pattern": ", you know,(?= )", "flags": "i", "to": "" }   a JS regular expression ($1 etc.)
+//   { "fillers": ["uh", "um"], "mid_only": ["ah"] }       verbal tics, struck with their commas (stripFillers)
 // Optional on `from` rules: "case": "exact" matches only that exact spelling.
 //
 // Output case: a `to` with any capital letter is used as written (CLAUDE.md, Rokugan). An all-lowercase
@@ -62,11 +63,59 @@ function contextOk(rule, text, index, length) {
   return true
 }
 
+// Strikes spoken fillers and the punctuation that came with them: "but, uh, I" -> "but I", "done. Um, not" -> "done. Not",
+// "there? Uh," -> "there?", "is, uh... Does" -> "is... Does". `mid_only` words stay at a sentence start ("Ah, okay").
+// Left alone: one inside `backticks` or touching a quote, and a bare one with no comma mid-sentence ("a trailing uh
+// such as"): that is mostly someone writing about the word. Text before `floor` (typed, not dictated) is never changed.
+export function stripFillers(text, re, midOnly, floor = 0) {
+  for (let from = floor; ;) {
+    re.lastIndex = from
+    const m = re.exec(text)
+    if (!m) return text
+    const next = m.index + m[0].length
+    const kept = text.slice(0, m.index).trimEnd()
+    const gap = text.slice(kept.length, m.index)
+    const rest = text.slice(next)
+    const mark = m[2] || ""
+    const atEnd = !rest.trim()
+    const start = !kept || gap.includes("\n") || /[.!?…]["')\]]*$/.test(kept)
+    const line = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index)
+    const comma = kept.endsWith(",")
+    from = next
+    if ((line.match(/`/g) || []).length % 2 || (kept.length < floor && gap.length && kept.length + gap.length < floor)) continue
+    if (start) {
+      if (midOnly.test(m[1]) || /[?!]/.test(mark)) continue
+      let tail = rest.replace(/^[ \t]+/, "")
+      // The next word takes over the capital, unless it isn't a plain word (a path, a name with a dot).
+      if (/^\p{Lu}/u.test(m[1]) && /^\p{Ll}[\p{L}'’]*[,.;:?!]?(?=\s|$)/u.test(tail)) tail = tail[0].toUpperCase() + tail.slice(1)
+      const lead = text.slice(0, m.index)
+      from = tail ? lead.length : Math.max(kept.length, floor)
+      text = tail ? lead + tail : text.slice(0, from)
+    } else if (comma || mark) {
+      // Its own two commas go together; with only the one before it, that comma belongs to the sentence.
+      const strike = comma && (mark || atEnd) && kept.length > floor
+      const head = strike ? kept.slice(0, -1) : kept.length >= floor ? kept : text.slice(0, floor).trimEnd()
+      text = head + (mark === "," ? "" : mark) + (atEnd ? "" : rest)
+      from = Math.max(head.length, floor)
+    }
+  }
+}
+
+// "uh" also matches Uh, uhh and uhhh; never UH or ER, which are acronyms.
+function fillerRegex(list) {
+  const one = w => `[${w[0].toLowerCase()}${w[0].toUpperCase()}]${escapeRegex(w.slice(1))}${escapeRegex(w.slice(-1))}*`
+  return list.length ? list.map(one).join("|") : "(?!)"
+}
+
 export function compile(rules) {
   const compiled = []
   for (const rule of rules || []) {
     try {
-      if (rule.pattern) {
+      if (rule.fillers) {
+        const midOnly = rule.mid_only || []
+        const re = new RegExp(`(?<=^|\\s)(${fillerRegex(rule.fillers.concat(midOnly))})(\\.{2,}|[,.…?!])?(?=\\s|$)`, "gu")
+        compiled.push({ rule, re, midOnly: new RegExp(`^(?:${fillerRegex(midOnly)})$`, "u") })
+      } else if (rule.pattern) {
         const flags = (rule.flags || "").replace(/[gu]/g, "") + "gu"
         compiled.push({ rule, re: new RegExp(rule.pattern, flags) })
       } else if (rule.from && typeof rule.to === "string") {
@@ -88,8 +137,14 @@ export function correct(text, compiled) {
   // process (`voice-corrections try`, run per dictation by whisper-toggle) spent ~250 ms on 145 rules that
   // mostly can't match. Exact: a whole-word, case-insensitive match contains each word as a substring.
   let lower = null
-  for (const { rule, re, needles } of compiled) {
+  for (const { rule, re, needles, midOnly } of compiled) {
     re.lastIndex = 0
+    if (rule.fillers) {
+      const before = text
+      text = stripFillers(text, re, midOnly)
+      if (text !== before) lower = null
+      continue
+    }
     if (rule.pattern) {
       const before = text
       text = text.replace(re, rule.to)
@@ -132,6 +187,11 @@ export function correctSpan(before, after, compiled) {
   suffix = suffix.slice(tail.length)
   span = head + span + tail
   if (!span.trim()) return after
+  // Fillers first, with the text before them in view but never changed.
+  for (const { re, midOnly, rule } of compiled) {
+    if (rule.fillers) span = stripFillers(prefix + span, re, midOnly, prefix.length).slice(prefix.length)
+  }
+  compiled = compiled.filter(c => !c.rule.fillers)
   // Correct prefix+span together so sentence starts and `near` context see what came before, then keep
   // the prefix exactly as it was (typed text is never changed).
   const fixed = correct(prefix + span, compiled)

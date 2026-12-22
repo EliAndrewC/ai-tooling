@@ -46,6 +46,27 @@ eq(correct("I tend to say, you know, a lot", rules), "I tend to say a lot", "fil
 eq(correct("that is all. Uh,", rules), "that is all.", "trailing uh")
 eq(correct("Uh, what now", rules), "Uh, what now", "leading uh kept")
 
+const tics = compile([{ fillers: ["uh", "um"], mid_only: ["ah"] }])
+for (const [said, want] of [
+  ["But, uh, I think so.", "But I think so."],
+  ["Unrelated to that, um, I have a lot", "Unrelated to that I have a lot"],
+  ["longer or something. Um, not sure if", "longer or something. Not sure if"],
+  ["that's fine. Uh I don't want you to, uh, refrain", "that's fine. I don't want you to refrain"],
+  ["Uh, yes, go ahead", "Yes, go ahead"], ["Um, uh, like this", "Like this"], ["so, uh, um, yes", "so yes"],
+  ["does that make sense? Uh,", "does that make sense?"], ["I see. Um", "I see."], ["and then, uh,", "and then"],
+  ["Like uh, are there ways", "Like are there ways"], ["pound sterling, uh from other", "pound sterling, from other"],
+  ["then is, uh... Does that mean", "then is... Does that mean"], ["it is, ah, fine", "it is fine"],
+  ["Ah, okay. So yes", "Ah, okay. So yes"], ["Hmm, let's go", "Hmm, let's go"], ["the ER and UM offices", "the ER and UM offices"],
+  ["a trailing uh such as that", "a trailing uh such as that"], ["strike `, uh,` and \"Uh,\" please", "strike `, uh,` and \"Uh,\" please"],
+  ["First.\n\nUm, second", "First.\n\nSecond"], ["Done.  Uh, next", "Done.  Next"], ["Um, corrections.json is", "corrections.json is"],
+  ["the umbrella, uhura, drum", "the umbrella, uhura, drum"],
+]) {
+  eq(correct(said, tics), want, `filler: ${said}`)
+  eq(correct(want, tics), want, `filler, idempotent: ${said}`)
+}
+eq(correctSpan("typed, um, text and", "typed, um, text and uh, more. Um, yes", tics), "typed, um, text and more. Yes", "filler: typed text untouched")
+eq(correctSpan("typed,", "typed, uh, more", tics), "typed, more", "filler: a typed comma stays, no capital added")
+
 for (const s of ["the Asawa Ishii third Don technique", "make an open role for tact", "say, you know, a lot. Um,"]) {
   const once = correct(s, rules)
   eq(correct(once, rules), once, `idempotent: ${s}`)
@@ -80,8 +101,8 @@ if (file) {
     for (const [input, expected] of rule.examples || []) {
       n++
       const once = correct(input, live)
-      eq(once, expected, `example of ${rule.from || rule.pattern}: ${input}`)
-      eq(correct(once, live), once, `idempotent example of ${rule.from || rule.pattern}`)
+      eq(once, expected, `example of ${rule.from || rule.pattern || "fillers"}: ${input}`)
+      eq(correct(once, live), once, `idempotent example of ${rule.from || rule.pattern || "fillers"}`)
     }
   }
   console.log(`${file}: ${config.rules.length} rules, ${n} examples checked`)
