@@ -326,7 +326,7 @@ def statusline(payload):
 def _fold_researchers(pages, project):
     """(the researchers' own part or None, the project segment). A project segment that opens with a builders count takes
     the researchers into it: `8 + 1doc / 8 builders` -> `8 + 1doc + 1res / 8 builders` (Eli, 2026-12-22), leaving only a
-    QUIET or DEAD warning as a part of its own. Without such a segment (another project, or it failed or was slow) the
+    DEAD warning as a part of its own. Without such a segment (another project, or it failed or was slow) the
     count stands alone: `1 researcher`."""
     if not pages:
         return None, project
@@ -403,7 +403,6 @@ def _segment_fallback(cache, root, why):
     return None
 
 
-PAGES_QUIET = 300  # seconds without a write before a running page session reads QUIET
 PAGES_FORGET = 12 * 3600  # a queue silent this long is a dead runner's log, not shown
 
 
@@ -453,7 +452,7 @@ def _runner_work(log):
 
 
 def _pages(payload):
-    """The page sessions, as (how many queues are live, a QUIET / DEAD warning or None); None when there are none (Eli,
+    """The page sessions, as (how many queues are live, a DEAD warning or None); None when there are none (Eli,
     2026-11-24): `make page-session` queues run as detached headless sessions the interface cannot list, so a window
     waiting on one looked frozen. For a queue started in this session's repository that has not ended: which brief is
     running and how long since that session (or a subagent of it) last wrote. Reads the queue's run log (`.git/page-
@@ -513,11 +512,9 @@ def _pages(payload):
         # queue still says so, the worst one's minutes.
         # `_fold_researchers` words the count.
         dead = [idle for idle, log in live if idle >= 60 and not _runner_alive(log)]
-        quiet = [idle for idle, log in live if idle >= PAGES_QUIET]
         if dead:
             return len(live), f"DEAD {max(dead) // 60}m (its runner is gone: start it again)"
-        if quiet:
-            return len(live), f"QUIET {max(quiet) // 60}m"
+        # No QUIET notice (Eli, 2026-12-22: a watchdog should catch a problem; without one he need not see that it is quiet).
         return len(live), None
     except Exception:
         return None

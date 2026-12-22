@@ -210,7 +210,7 @@ pg() {  # [cwd] -> the status line for a session standing there
     | USAGE_CAP_PROJECTS="$PROJ" python3 "$TOOL" statusline
 }
 RUN="$REPO/.git/page-sessions/run-aaaa.log"
-# the runner's process, as /proc shows it: a queue silent a minute with no such process is DEAD, not QUIET
+# the runner's process, as /proc shows it: a queue silent a minute with no such process is DEAD
 FPROC=$(mktemp -d); trap 'rm -rf "$USAGE_CAP_DIR" "$ACCTS" "$REPO" "$PROJ" "$FPROC"' EXIT
 mkdir -p "$FPROC/4242" "$FPROC/self"; printf 'l7r-gate\0page-session\0--work\0%s\0name\0[]\0[]\0%s\0' "$REPO" "$RUN" >"$FPROC/4242/cmdline"
 export USAGE_CAP_PROC="$FPROC"
@@ -228,10 +228,10 @@ check "another repository sees nothing" 'cap 90%$' "$(pg "$PROJ")"
 printf 'started sidA s1-write.md\nended sidA rc=0\ncontinued sidA -> sidB\nstarted sidB continue.md\n' >"$RUN"; : >"$TDIR/sidB.jsonl"
 check "a continuation is the same researcher" '1 researcher$' "$(pg)"
 touch -d '9 minutes ago' "$RUN" "$TDIR/sidB.jsonl"
-check "no write for minutes: QUIET" '1 researcher · QUIET 9m$' "$(pg)"
+check "no write for minutes: no notice (Eli, 2026-12-22)" 'cap 90% · 1 researcher$' "$(pg)"
 rm "$FPROC/4242/cmdline"
 check "silent with its runner gone: DEAD" '1 researcher · DEAD 9m \(its runner is gone' "$(pg)"
-check "an unreadable /proc never calls a queue dead" 'QUIET 9m$' "$(USAGE_CAP_PROC=/nonexistent pg)"
+check "an unreadable /proc never calls a queue dead" 'cap 90% · 1 researcher$' "$(USAGE_CAP_PROC=/nonexistent pg)"
 printf 'l7r-gate\0page-session\0--work\0%s\0name\0[]\0[]\0%s\0' "$REPO" "$RUN" >"$FPROC/4242/cmdline"
 mkdir -p "$TDIR/sidB/subagents"; : >"$TDIR/sidB/subagents/agent-1.jsonl"
 check "a subagent's write counts as activity" '1 researcher$' "$(pg)"
@@ -251,19 +251,21 @@ check "a session in a worktree: its transcript there counts" '1 researcher$' "$(
 mkdir -p "$WDIR/sidW/subagents"; touch -d '20 minutes ago' "$WDIR/sidW.jsonl"; : >"$WDIR/sidW/subagents/agent-1.jsonl"
 check "a session in a worktree: its subagent's write counts" '1 researcher$' "$(pg)"
 rm -r "$WDIR/sidW"
-check "a session in a worktree, quiet: QUIET from its transcript" '1 researcher · QUIET 20m$' "$(pg)"
+check "a session in a worktree, quiet: the count alone" 'cap 90% · 1 researcher$' "$(pg)"
 
 # With the project's builders segment, the researchers join its count (2026-12-22); a warning keeps a part of its own
 mkdir -p "$REPO/scripts"; export USAGE_CAP_SEGMENT_CACHE="$REPO/cache"
 bseg() { printf '#!/bin/sh\necho "%s"\n' "$1" >"$REPO/scripts/statusline-segment"; chmod +x "$REPO/scripts/statusline-segment"; }
 FRONT='^Eli 7d 60% · cap 90% · '
 bseg '8 + 1doc / 8 builders · lane idle'
-check "quiet beside a builders count: folded, the warning kept" "${FRONT}researcher QUIET 20m · 8 \\+ 1doc \\+ 1res / 8 builders · lane idle\$" "$(pg)"
+check "quiet beside a builders count: folded, no notice" "${FRONT}8 \\+ 1doc \\+ 1res / 8 builders · lane idle\$" "$(pg)"
 mv "$FPROC/4242/cmdline" "$FPROC/saved"
 check "dead beside a builders count: folded, the warning kept" "${FRONT}researcher DEAD 20m \\(its runner is gone.* · 8 \\+ 1doc \\+ 1res / 8 builders" "$(pg)"
 mv "$FPROC/saved" "$FPROC/4242/cmdline"
 bseg "8 / 8 builders · $(printf 'x%.0s' $(seq 1 110))"
-check "past the width the warning stays with the segment" '^researcher QUIET 20m · 8 \+ 1res / 8 builders · x+$' "$(pg)"
+mv "$FPROC/4242/cmdline" "$FPROC/saved"
+check "past the width the warning stays with the segment" '^researcher DEAD 20m \(its runner is gone.* · 8 \+ 1res / 8 builders · x+$' "$(pg)"
+mv "$FPROC/saved" "$FPROC/4242/cmdline"
 : >"$WDIR/sidW.jsonl"
 check "past the width, no warning: the segment alone" '^8 \+ 1res / 8 builders · x+$' "$(pg)"
 bseg '8 + 1doc / 8 builders · lane idle'
