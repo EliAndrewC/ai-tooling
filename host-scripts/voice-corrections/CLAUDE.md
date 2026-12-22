@@ -40,12 +40,11 @@ before pressing Enter. If he presses Enter sooner, the same correction is applie
   to restart; a "rule that doesn't work" is usually this.
 - The rewrite uses `$.prompt.fill` replace, which leaves the cursor at the end of the box.
 
-## Verbal tics ("uh", "um")
+## Verbal tics ("uh", "um", "ah")
 
-One rule, `{"fillers": ["uh", "um"], "mid_only": ["ah"]}`, first in the file so the other rules see the text without them. It strikes the word with
+One rule, `{"fillers": ["uh", "um", "ah"]}`, first in the file so the other rules see the text without them. It strikes the word with
 its commas ("but, uh, I" -> "but I"), moves the capital ("done. Um, not" -> "done. Not") and drops a trailing "Uh,". Change the list:
-`voice-corrections fillers uh um er --mid-only ah`; turn off: `voice-corrections remove fillers`. Left alone: `mid_only` words at a sentence
-start ("Ah, okay"), anything in backticks or against a quote, UH/ER in capitals, and a bare one mid-sentence without commas. Both commas go
+`voice-corrections fillers uh um ah er` (`--mid-only W`: strike W only inside a sentence); turn off: `voice-corrections remove fillers`. Left alone: "hmm", anything in backticks or against a quote, UH/ER in capitals, and a bare one mid-sentence without commas. Both commas go
 even where one belonged (his choice). Not a `pattern` rule: a replacement string can't move the capital.
 Checked 2026-12-22 on 10,633 past prompts: 512 changed, no broken punctuation, idempotent.
 
