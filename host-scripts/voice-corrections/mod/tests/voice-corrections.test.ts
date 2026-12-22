@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { enterAction } from '../hooks/shift-enter.mjs'
+import { enterAction, slipped, withNewline } from '../hooks/shift-enter.mjs'
 
 const DIR = '/home/test/.claude/voice-corrections'
 const RULES = JSON.stringify({ rules: [
@@ -8,7 +8,7 @@ const RULES = JSON.stringify({ rules: [
 ] })
 
 // A fake world: the prompt box, the space-bar file, and what the mod wrote into the box.
-function world(on, opts: { space?: boolean, draftsFail?: boolean } = {}) {
+function world(on, opts: { space?: boolean, draftsFail?: boolean, keys?: () => string } = {}) {
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.env(on, { HOME: '/home/test' })
   const w = { box: '', space: String(1_000_000 - 5000), fills: [] as string[], clock, files: {} as Record<string, string>, writes: 0 }
@@ -21,6 +21,7 @@ function world(on, opts: { space?: boolean, draftsFail?: boolean } = {}) {
   on('fs.read', ($, e) => {
     if (e.path.endsWith('corrections.json')) return { value: RULES }
     if (e.path.endsWith('spacebar')) return opts.space === false ? { deny: 'ENOENT' } : { value: w.space }
+    if (e.path.endsWith('voice-keys') && opts.keys) return { value: opts.keys() }
     return { deny: 'unexpected read ' + e.path }
   })
   on('prompt.read', () => ({ value: { text: w.box, cursor: w.box.length } }))
@@ -292,4 +293,27 @@ test('Enter in a menu keeps its meaning', async () => {
   t += 1000
   expect(await enterAction('autocomplete:accept', io([`1 ${t} 1`], '1'))).toBe('autocomplete:accept')
   expect(await enterAction(undefined, io([`1 ${t} 1`], '1'))).toBe(undefined)
+})
+
+// A Shift+Enter that the engine submitted because the ui.key hook ran past its 50 ms.
+const T = 1_000_000
+const press = (keys: string) => ({ readKeys: async () => keys, now: async () => T })
+const typed = { text: 'one', origin: { kind: 'composer' } }
+
+test('a submit is a slipped Shift+Enter only if Shift was held at a fresh press of a typed prompt', async () => {
+  expect(await slipped(typed, press(`0 ${T - 900} 1`))).toBe(true)
+  expect(await slipped(typed, press(`1 ${T - 900} 0`))).toBe(false)              // plain Enter, Shift down afterwards
+  expect(await slipped(typed, press(`0 ${T - 9000} 1`))).toBe(false)             // an old press
+  expect(await slipped({ ...typed, origin: { kind: 'peer' } }, press(`0 ${T} 1`))).toBe(false)
+  expect(await slipped({ ...typed, command: { name: 'x' } }, press(`0 ${T} 1`))).toBe(false)
+  expect(await slipped({ ...typed, attachments: [{}] }, press(`0 ${T} 1`))).toBe(false)
+  expect(await slipped(typed, { readKeys: async () => { throw new Error('ENOENT') }, now: async () => T })).toBe(false)
+})
+
+// The kit gives every submit its own origin, so the hook's refusal itself is checked live (../../CLAUDE.md).
+test('the new line goes where the cursor was, else at the end', async () => {
+  expect(withNewline('one two', { text: 'one two', cursor: 3 })).toEqual({ text: 'one\n two', cursor: 4 })
+  expect(withNewline('one', { text: 'one\n', cursor: 4 })).toEqual({ text: 'one\n\n', cursor: 5 })  // the text sent is trimmed
+  expect(withNewline('one', { text: 'older', cursor: 2 })).toEqual({ text: 'one\n', cursor: 4 })
+  expect(withNewline('one', null)).toEqual({ text: 'one\n', cursor: 4 })
 })

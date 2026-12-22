@@ -54,10 +54,14 @@ instead of `chat:submit` (`mod/hooks/shift-enter.mjs`). Same on the host and in 
   (`CONTAINER_PEERS=0`) uses the SSD `shift` file, with the old weakness.
 - Unit sandbox: `ReadWritePaths` must name `/run/user/<uid>` itself; `ProtectHome` overrides `/run/user`.
 
-- **It fails toward submitting:** no mod in the session, service stopped, or no answer within the engine's 50 ms
-  (a session that stalls right then can still submit; nothing in the mod can extend that).
+- **Second check at submit (2026-12-22):** the engine gives the `ui.key` hook 50 ms, file reads included, and submits when a
+  stalled session takes longer. `prompt.submit` has 10 s, so it asks `voice-keys` again: Shift held at a press under 3 s old
+  means it refuses the submit (`{ drop }`; a dim "Shift+Enter: new line, not sent" shows) and the next tick adds the line at the
+  cursor. Don't fill the box inside that hook: Claude Code restores a refused prompt itself, and the text came out twice.
+  Not for prompts with images or slash commands.
+- **It fails toward submitting:** no mod in the session, service stopped, or a session more than 3 s behind.
   Claude Code shows this as `voice-corrections: ui.key hook skipped: ran past its 50ms budget`: a plain Enter is
-  unaffected, a Shift+Enter at that moment submits. Its rate tracks host load (2026-12-20: about 1 a day all week, 7 in
+  unaffected, a Shift+Enter is caught by the second check. Its rate tracks host load (2026-12-20: about 1 a day all week, 7 in
   the hour the CPU sat at 100 C and throttled); the fix is the load, not the hook.
   The unit deletes `shift` and `voice-keys` when the service stops, so a crash with Shift down can't block submitting.
 - **No "Shift was released a moment ago" window:** prompts end in `?` and `!`, and those would stop submitting.
@@ -111,7 +115,7 @@ think → feint). A wrong rewrite is worse than a missed one.
   (and `shift: held` for Shift; `key file:` gives the last Enter and whether it was with Shift).
 - Shift+Enter: in a new `claude`, on the host and in a container, type a word, Shift+Enter, another word: two
   lines in the box. Enter then submits. The test kit can't raise prompt keys, so do this after any change to
-  the `ui.key` hook. Try a change in a copy of `mod/` first: running sessions load edits here at once.
+  the `ui.key` or `prompt.submit` hook. For the second check, put `await $.clock.sleep(200)` first in a copy's `ui.key` hook. Try a change in a copy of `mod/` first: running sessions load edits here at once.
 - Live: start a new `claude`, `/plugin` shows `voice-corrections` active. Dictate "the Asawa Ishii
   school", release, wait a second: the box changes to "the Isawa Ishi school".
 - Drafts: in a new `claude`, type 200+ characters and wait 3 s: `~/.claude/prompt-drafts/<id>.txt` holds

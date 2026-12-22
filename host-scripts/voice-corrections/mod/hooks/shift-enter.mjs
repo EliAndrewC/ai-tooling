@@ -13,6 +13,26 @@ const RETRY_MS = 4
 
 let lastEnter = 0    // the newest press already used, so one record never answers for two presses
 
+// At submit: whether this submission is a Shift+Enter that slipped through. The engine gives the ui.key hook 50 ms, its
+// file reads included, and submits when a stalled session takes longer; prompt.submit has 10 s of its own time, reads
+// free. So the newest press is asked again here: held with Shift and fresh means the key should have made a new line.
+export async function slipped(e, { readKeys, now }) {
+  if (e.origin?.kind !== "composer" || e.command || e.attachments?.length) return false  // an image can't be put back
+  try {
+    const [, ms, held] = (await readKeys()).trim().split(" ")
+    return held === "1" && (await now()) - Number(ms) < FRESH_MS
+  } catch {
+    return false
+  }
+}
+
+// The box as it was, with the new line where the cursor stood (box: the last reading; the text sent may be trimmed).
+export function withNewline(sent, box) {
+  if (!box || box.text.trim() !== sent.trim()) return { text: sent + "\n", cursor: sent.length + 1 }
+  const at = Math.min(Math.max(box.cursor, 0), box.text.length)
+  return { text: box.text.slice(0, at) + "\n" + box.text.slice(at), cursor: at + 1 }
+}
+
 export async function enterAction(action, { readKeys, readShift, now, sleep }) {
   if (action !== "chat:submit") return action
   const pick = held => (held ? "chat:newline" : action)

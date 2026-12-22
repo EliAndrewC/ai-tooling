@@ -25,7 +25,7 @@
 // Ctrl+C, history recall) is kept too. See saveDraft below and "Unsent drafts" in ../../CLAUDE.md.
 
 import { compile, correct, correctSpan, diffSpan, findFootnotes, stripFootnote } from "./corrector.mjs"
-import { enterAction } from "./shift-enter.mjs"
+import { enterAction, slipped, withNewline } from "./shift-enter.mjs"
 
 const POLL_MS = 100
 const SETTLE_MS = 1000
@@ -38,6 +38,8 @@ const DRAFT_MIN = 40
 // A draft at least this long that is replaced or emptied without a submit gets its own .cleared file.
 const DRAFT_LOST_MIN = 200
 const DRAFT_KEEP_DAYS = 14
+// How long a refused prompt may take to be back in the box before the mod puts it there itself.
+const PUT_BACK_MS = 1000
 
 // Per-session state (one module instance per session)
 const S = {
@@ -52,6 +54,8 @@ const S = {
   spaceDownAt: -Infinity,  // last tick that saw space held
   spaceSignal: false,      // the spacebar-watch file exists
   busy: false,
+  putBack: null,   // a refused Shift+Enter whose new line is still to be added
+  box: null,       // the box at the last tick, { text, cursor }
   logQueue: Promise.resolve(),
   // dir: null until session.start; last: the box at the previous tick; saved: what <id>.txt holds;
   // sent: the last submitted text as it stood in the box (so a sent prompt is never kept as "cleared")
@@ -144,6 +148,24 @@ async function tick($) {
     const space = await readSpace($)
     if (space === 0) S.spaceDownAt = now
     const box = await $.prompt.read()
+    if (S.putBack) {
+      const { sent, box: was, until } = S.putBack
+      const back = withNewline(sent, was)
+      const restored = box.text.startsWith(sent)
+      if (!restored && (box.text || now < until)) {
+        if (box.text) S.putBack = null  // something else is in the box: leave it
+        return
+      }
+      S.putBack = null
+      const typedSince = restored ? box.text.slice(sent.length) : ""  // keys pressed before this tick
+      const filled = await $.prompt.fill(typedSince.trim()
+        ? { text: back.text + typedSince, mode: "replace" }
+        : { ...back, mode: "replace" })
+      if (filled.isFilled) S.known = filled.text
+      log($, `Shift+Enter arrived as a submit; line added: ${filled.isFilled}`)
+      return
+    }
+    if (box.text) S.box = box  // kept when the box empties: a submit empties it before its hook runs
     await saveDraft($, now, box.text).catch(err => log($, `draft not saved: ${err && err.message}`))
 
     if (!S.pending && box.text !== S.known) {
@@ -272,6 +294,13 @@ export function register(on) {
   })
 
   on("prompt.submit", async ($, e, next) => {
+    // A Shift+Enter whose key hook ran past the engine's 50 ms arrives here as a submit: refuse it, put the text back.
+    if (await slipped(e, { readKeys: () => $.fs.read(S.keys), now: () => $.clock.now() })) {
+      // Claude Code puts a refused prompt back in the box itself, after this hook; filling it here too doubled the text
+      // (seen live 2026-12-22). The next tick adds the line.
+      S.putBack = { sent: e.text, box: S.box, until: (await $.clock.now()) + PUT_BACK_MS }
+      return { drop: "Shift+Enter: new line, not sent (the key check ran late)" }
+    }
     const p = S.pending
     S.pending = null
     S.known = ""
