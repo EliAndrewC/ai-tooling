@@ -118,6 +118,13 @@ JSON
 [ "$(TAB_TITLE_CONFIG="$T/ignore-cron.json" classify "[]" '[{"id":"c","recurring":true,"prompt":"always-on sweep, hourly"}]')" = ✳ ] && ok "a cron on ignore_crons alone is IDLE" || no "a cron on ignore_crons alone is IDLE" "($(titles))"
 [ "$(TAB_TITLE_CONFIG="$T/ignore-cron.json" classify "[]" '[{"id":"c","recurring":true,"prompt":"always-on sweep"},{"id":"d","recurring":false,"prompt":"review at 4"}]')" = "(✳)" ] && ok "another cron beside an ignored one is PLANNED" || no "another cron beside an ignored one is PLANNED"
 # A compaction fires SessionStart (source compact) while the tab waits: the last Stop's icon stays (2026-12-21,
+# A shell that only waits (waiting_background_shells, 2026-12-22) counts like a cron.
+echo '{"waiting_background_shells": [{"pattern": "# tab: waiting", "why": "test"}]}' > "$T/waiting.json"
+W='until [ -e /x ]; do sleep 30; done # tab: waiting'
+[ "$(TAB_TITLE_CONFIG="$T/waiting.json" classify "[$(lw w1 "$W")]")" = "(✳)" ] && ok "a marked waiting shell alone is PLANNED" || no "a marked waiting shell alone is PLANNED" "($(titles))"
+[ "$(TAB_TITLE_CONFIG="$T/waiting.json" classify "[$(lw w1 "$W"),$(lw w2 "make build")]")" = ⏳ ] && ok "a waiting shell beside work is BACKGROUND" || no "a waiting shell beside work is BACKGROUND" "($(titles))"
+[ "$(classify "[$(lw w1 "$W")]")" = ⏳ ] && ok "without the config entry it is BACKGROUND" || no "without the config entry it is BACKGROUND" "($(titles))"
+
 # an idle compaction turned "(✳) Host" into "✳ Host").
 idle_after() {  # idle_after <source> -> the icon after a Stop with one cron, then SessionStart with that source
   classify "[]" '[{"id":"c","recurring":false}]' >/dev/null

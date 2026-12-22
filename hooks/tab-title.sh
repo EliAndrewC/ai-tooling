@@ -83,6 +83,8 @@
 # judgment, so a new entry needs no restart (the containers share it through the ~/.claude mount). No file, or a
 # malformed one: lane-wait and `l7r-gate lane wait`. $TAB_TITLE_IGNORE_BG, when set, replaces the list (empty = count
 # every shell; the tests use it).
+# A SHELL THAT ONLY WAITS IS PLANNED (Eli, 2026-12-22): one whose command matches the config's "waiting_background_shells"
+# (same entries; suggested: the marker comment `# tab: waiting`) counts like a pending cron: "(✳) name", or the hourglass beside real work.
 # `tab-title.sh __stalled <session pid>` runs one measurement (exit 0 = stalled); the samples are in
 # $RUN_DIR/<session pid>.stall. Tests: test-tab-title.sh.
 # Never fails a hook: every path exits 0 and prints nothing.
@@ -109,7 +111,7 @@ registry_name() {  # registry_name <pid> -> the tab's name in the registry, else
 
 # Bump when the watcher's code changes: a hook call replaces a running watcher of another version
 # (watchers live as long as their tab, which can be weeks).
-WATCH_VERSION=5
+WATCH_VERSION=6
 STALL_SECS="${TAB_TITLE_STALL_SECS:-1800}"
 STALL_CHECK_SECS="${TAB_TITLE_STALL_CHECK_SECS:-60}"
 export TAB_TITLE_CONFIG="${TAB_TITLE_CONFIG:-$HOME/.claude/tab-title.json}"
@@ -135,11 +137,22 @@ def ignored(t):  # a standing wake-up shell (the ignore list): not work
     if not pat or not isinstance(t, dict) or t.get("type") != "shell":
         return False
     return subprocess.run(["grep", "-qE", "--", pat], input=str(t.get("command") or ""), text=True).returncode == 0
+def waiting(t):  # a shell that only waits (waiting_background_shells in the config): planned, like a cron
+    try:
+        entries = json.load(open(os.environ.get("TAB_TITLE_CONFIG") or "")).get("waiting_background_shells") or []
+        pats = [e["pattern"] for e in entries if isinstance(e, dict) and isinstance(e.get("pattern"), str) and e["pattern"]]
+    except Exception:  # missing, unreadable or malformed: none
+        return False
+    if not pats or not isinstance(t, dict) or t.get("type") != "shell":
+        return False
+    return subprocess.run(["grep", "-qE", "--", "|".join("(" + x + ")" for x in pats)], input=str(t.get("command") or ""), text=True).returncode == 0
 try:
     d = json.load(open(stop_path))
 except Exception:
     sys.exit(NO)
 bg = [t for t in (d.get("background_tasks") or []) if not ignored(t)]
+waits = [t for t in bg if waiting(t)]
+bg = [t for t in bg if t not in waits]
 def cron_ignored(c):  # an always-on recurring job (ignore_crons in the config, matched on its prompt): not planned work
     try:
         entries = json.load(open(os.environ.get("TAB_TITLE_CONFIG") or "")).get("ignore_crons") or []
@@ -150,7 +163,7 @@ def cron_ignored(c):  # an always-on recurring job (ignore_crons in the config, 
         return False
     return subprocess.run(["grep", "-qE", "--", "|".join("(" + x + ")" for x in pats)], input=str(c.get("prompt") or ""), text=True).returncode == 0
 crons = [c for c in (d.get("session_crons") or []) if not cron_ignored(c)]
-if crons or not bg:
+if crons or waits or not bg:
     sys.exit(NO)
 if any(not isinstance(t, dict) or t.get("type") != "shell" or not t.get("id") for t in bg):
     sys.exit(NO)
@@ -362,11 +375,22 @@ def ignored(t):  # a standing wake-up shell (the ignore list): not work
     if not pat or not isinstance(t, dict) or t.get("type") != "shell":
         return False
     return subprocess.run(["grep", "-qE", "--", pat], input=str(t.get("command") or ""), text=True).returncode == 0
+def waiting(t):  # a shell that only waits (waiting_background_shells in the config): planned, like a cron
+    try:
+        entries = json.load(open(os.environ.get("TAB_TITLE_CONFIG") or "")).get("waiting_background_shells") or []
+        pats = [e["pattern"] for e in entries if isinstance(e, dict) and isinstance(e.get("pattern"), str) and e["pattern"]]
+    except Exception:  # missing, unreadable or malformed: none
+        return False
+    if not pats or not isinstance(t, dict) or t.get("type") != "shell":
+        return False
+    return subprocess.run(["grep", "-qE", "--", "|".join("(" + x + ")" for x in pats)], input=str(t.get("command") or ""), text=True).returncode == 0
 try:
     d = json.load(sys.stdin)
 except Exception:
     sys.exit(1)
 bg = [t for t in (d.get("background_tasks") or []) if not ignored(t)]
+waits = [t for t in bg if waiting(t)]
+bg = [t for t in bg if t not in waits]
 def cron_ignored(c):  # an always-on recurring job (ignore_crons in the config, matched on its prompt): not planned work
     try:
         entries = json.load(open(os.environ.get("TAB_TITLE_CONFIG") or "")).get("ignore_crons") or []
@@ -377,7 +401,7 @@ def cron_ignored(c):  # an always-on recurring job (ignore_crons in the config, 
         return False
     return subprocess.run(["grep", "-qE", "--", "|".join("(" + x + ")" for x in pats)], input=str(c.get("prompt") or ""), text=True).returncode == 0
 crons = [c for c in (d.get("session_crons") or []) if not cron_ignored(c)]
-sys.exit(0 if bg else 2 if crons else 1)' 2>/dev/null
+sys.exit(0 if bg else 2 if crons or waits else 1)' 2>/dev/null
     case $? in 0) icon=$ICON_BACKGROUND ;; 2) icon=$ICON_PLANNED ;; *) icon=$ICON_IDLE ;; esac ;;
 esac
 
