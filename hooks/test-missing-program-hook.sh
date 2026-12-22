@@ -120,5 +120,18 @@ done
 printf '{"hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{},"tool_response":"bash: x: command not found"}' \
   | MPH_ROOT="$CT" MPH_CONTAINER_ENV="" bash "$HOOK" | grep -q . && { fail=$((fail+1)); echo "FAIL [non-Bash tool fired]"; } || pass=$((pass+1))
 
+# A program in a per-user folder off the PATH (2026-12-22): its path, no install advice; a really missing one beside it still gets it.
+FH=$(mktemp -d); mkdir -p "$FH/.cargo/bin"; printf '#!/bin/sh\n' > "$FH/.cargo/bin/cargo"; chmod +x "$FH/.cargo/bin/cargo"; : > "$FH/.cargo/bin/rustc"
+says() { # label want-regex unwanted-regex command output
+  local out; out=$(HOME="$FH" run "$CT" "" PostToolUseFailure "$4" "$5")
+  if grep -qE "$2" <<<"$out" && ! grep -qE "$3" <<<"$out"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL [$1]: $out"; fi
+}
+says "cargo in ~/.cargo/bin" "not on this shell.*$FH/.cargo/bin/cargo" "Missing:|sudo" "cargo build" "Exit code 127
+bash: line 1: cargo: command not found"
+says "which cargo" "$FH/.cargo/bin/cargo" "Missing:|sudo" "which cargo" "Exit code 1"
+says "one here, one missing" "$FH/.cargo/bin/cargo.*Missing: pandoc\\." "Missing: [^.]*cargo" "which cargo pandoc" "Exit code 1"
+says "a file that is not executable is no program" "Missing: rustc" "not on this shell" "rustc -V" "Exit code 127
+bash: rustc: command not found"
+rm -rf "$FH"
 printf 'missing-program-hook: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

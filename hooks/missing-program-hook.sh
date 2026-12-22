@@ -21,6 +21,9 @@
 #     apt list --installed, apt-cache policy, pip show / pip list | grep / python -m pip show, test -x / [ -x ] / ls on
 #     a program path (/bin, /sbin, /usr/bin, /usr/local/bin, /opt, ~/.local/bin).
 #
+# A program that IS here, in a per-user folder off that shell's PATH (~/.cargo/bin, ~/.local/bin ...), is not missing: the
+# notice gives its path instead (2026-12-22: told "Missing: cargo, rustc", an agent installed other versions from apt over rustup's).
+#
 # Self-test: ~/.claude/hooks/test-missing-program-hook.sh. Never fails a hook: every path exits 0.
 # Test seams: MPH_ROOT replaces / for the container markers, and when it is set MPH_CONTAINER_ENV replaces $container.
 
@@ -171,6 +174,18 @@ def missing_by_check(tool, prog, text, failed):
         return bool(re.search(r"cannot access [\x27‘]?" + p + r"[\x27’]?: No such file or directory", text))
     return False
 
+USER_BINS = ("~/.cargo/bin", "~/.local/bin", "~/bin", "~/go/bin", "/usr/local/go/bin", "~/.npm-global/bin", "~/.bun/bin", "~/.deno/bin")
+
+def off_path(prog):
+    """Where a program named without a path sits in a per-user bin folder, or None."""
+    if "/" in prog or " " in prog:
+        return None
+    for d in USER_BINS:
+        p = os.path.join(os.path.expanduser(d), prog)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
 def main():
     try:
         inp = json.loads(sys.stdin.read() or "{}")
@@ -199,9 +214,18 @@ def main():
     missing = list(dict.fromkeys(m.strip("\x27\"‘’") for m in missing if m))
     if not missing:
         return
-    msg = ("Missing: " + ", ".join(missing) + ". This container has passwordless sudo - install what is missing "
-           "(sudo apt-get install -y <package>, pip install <package>) rather than working around it or going without. "
-           "(Automatic notice from the user-level missing-program hook, ~/.claude/hooks/missing-program-hook.sh.)")
+    here = {m: off_path(m) for m in missing}
+    here = {m: p for m, p in here.items() if p}
+    missing = [m for m in missing if m not in here]
+    note = "(Automatic notice from the user-level missing-program hook, ~/.claude/hooks/missing-program-hook.sh.)"
+    msg = ""
+    if here:
+        msg = ("Installed, but not on this shell\x27s PATH: " + ", ".join(here.values()) + ". Do not install another copy: call it by that "
+               "path, or run export PATH=\"" + ":".join(dict.fromkeys(os.path.dirname(p) for p in here.values())) + ":$PATH\" first. ")
+    if missing:
+        msg += ("Missing: " + ", ".join(missing) + ". This container has passwordless sudo - install what is missing "
+           "(sudo apt-get install -y <package>, pip install <package>) rather than working around it or going without. ")
+    msg += note
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": msg}}))
 
 try:
