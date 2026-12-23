@@ -238,8 +238,8 @@ busy=$(( TOT1 > TOT0 ? (BUSY1 - BUSY0) * 1000 / (TOT1 - TOT0) : 0 ))
 txt=""; pie_args=()
 add "CPU (%s threads, over the last %s s)\n" "$ncpu" "$(awk -v u=$((T1 - T0)) 'BEGIN{printf "%.1f", u/1000000}')"
 # Load with one decimal: "100.50" pushed the CPU block 1 column too wide to sit beside disk activity at 141, and the
-# stacked layout ran past the 41-line window (2026-12-21). CMEM_LOADAVG: a fake /proc/loadavg for the tests.
-add "  %-20s %s busy, load %s\n" "laptop" "$(pct "$busy")" "$(awk '{printf "%.1f %.1f %.1f", $1, $2, $3}' "${CMEM_LOADAVG:-/proc/loadavg}")"
+# stacked layout ran past the 41-line window (2026-12-21); no decimals from 100 up, 3 columns more (2026-12-23). CMEM_LOADAVG: a fake /proc/loadavg for the tests.
+add "  %-20s %s busy, load %s\n" "laptop" "$(pct "$busy")" "$(awk 'function f(x) { return sprintf(x < 99.95 ? "%.1f" : "%.0f", x) } {print f($1), f($2), f($3)}' "${CMEM_LOADAVG:-/proc/loadavg}")"
 for d in $(scopes); do
   id=${d##*/libpod-}; id=${id%.scope}; n=${NAME[$id]:-${id:0:12}}
   c=$(share "$d") || continue
