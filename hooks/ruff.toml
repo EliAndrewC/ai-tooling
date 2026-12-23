@@ -1,0 +1,7 @@
+# For issue_watch.py and its tests (test-issue-watch.sh); the older hooks here are not held to it.
+line-length = 100
+target-version = "py310"
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "RUF100"]
+[format]
+quote-style = "single"

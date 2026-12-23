@@ -312,5 +312,26 @@ check "a segment not executable is ignored" '^Eli 7d [0-9]+% · cap [0-9]+%$' "$
 rm -rf "$SEG"
 check "no ctx segment" '^Eli 7d 60% · cap [0-9]+%$' "$(printf '{"session_id":"s9","rate_limits":{"seven_day":{"used_percentage":60,"resets_at":9999999999}},"context_window":{"used_percentage":54}}' | python3 "$TOOL" statusline)"
 
+# Every tab shows the account's newest figure (Eli, 2026-12-23), though idle ones keep being redrawn with their own old one.
+OLD_DIR=$USAGE_CAP_DIR; USAGE_CAP_DIR=$(mktemp -d)
+nw() {  # session figure [resets_at] [login] -> its status line
+  printf '{"session_id":"%s","rate_limits":{"seven_day":{"used_percentage":%s,"resets_at":%s}}}' "$1" "$2" "${3:-9999999999}" \
+    | USAGE_CAP_CLAUDE_JSON="$ACCTS/${4:-eli}.json" python3 "$TOOL" statusline
+}
+fresh() { printf '{"session_id":"%s"}' "$1" | python3 "$TOOL" statusline; }
+check "no figure anywhere: ?" '^Eli 7d \?' "$(fresh n0)"
+nw idle 54 >/dev/null; nw busy 54 >/dev/null
+check "a busy tab's new figure" '^Eli 7d 55%' "$(nw busy 55)"
+check "an idle tab shows it at its next redraw" '^Eli 7d 55%' "$(nw idle 54)"
+check "and its redraws don't bring the old one back" '^Eli 7d 55%' "$(nw idle 54 >/dev/null; nw busy 55)"
+check "nor in \`cap\`" '7-day 55%' "$(python3 "$TOOL" cap)"
+check "a tab with no turn yet shows it too" '^Eli 7d 55%' "$(fresh n1)"
+check "a lower figure that is newer counts" '^Eli 7d 40%' "$(nw busy 40 >/dev/null; nw idle 54)"
+check "the caps keep the session's own reading" '"seven_day": 54' "$(cat "$USAGE_CAP_DIR/latest-idle.json")"
+check "another window's figure isn't borrowed" '^Eli 7d 21%' "$(nw busy 41 >/dev/null; printf '{"seven_day": 21, "seven_day_resets_at": 9999990000, "seen_at": 5, "account": {"uuid": "u-eli", "email": "e", "name": "Eli"}}' >"$USAGE_CAP_DIR/latest-odd.json"; nw odd 21 9999990000)"
+check "the other account keeps its own" '^Alex 7d 12%' "$(nw alex1 12 9999999000 alex)"
+check "after a weekly reset an idle tab follows" '^Eli 7d 3%' "$(nw stale 88 1000 >/dev/null; nw busy 3 9999999999 >/dev/null; nw stale 88 1000)"
+rm -rf "$USAGE_CAP_DIR"; USAGE_CAP_DIR=$OLD_DIR
+
 printf 'usage-cap self-test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -27,6 +27,7 @@ host runs Linux with systemd user services, and some comments mention my own pro
 | `memwatch-hook.sh` | PostToolUse, UserPromptSubmit, Stop (`asyncRewake`) | Delivers memwatch/memguard events and wakes an idle session that has background work running. |
 | `missing-program-hook.sh` | PostToolUse(Failure) (Bash) | In a container, a "command not found" reminds the session it has passwordless sudo to install it. |
 | `tab-title.sh` | most events | Terminal tab title shows idle / busy / background / waiting on a prompt. A background shell that has hung (silent for 30 minutes) stops counting as background work. |
+| `issue_watch.py` | UserPromptSubmit, PostToolUse, Stop (one `asyncRewake`) | Sessions in different containers work together through GitHub issues: new comments and issues reach a watching session, at no token cost while idle. |
 | `voice-mod-check.sh` | SessionStart | Warns when a session started without the voice-corrections mod. |
 
 Install: `hooks/install.sh` (it only rewrites files that differ, atomically) and merge

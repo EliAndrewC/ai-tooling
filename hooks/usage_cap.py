@@ -282,6 +282,23 @@ def _first_account(login, resets):
     return others[0] if len(others) == 1 else login
 
 
+def _newest_week(uuid, reading):
+    """The 7-day figure to show: the account's newest, from whichever session has it (Eli, 2026-12-23: idle tabs showed the
+    figure of their own last turn). Claude Code gives an idle session the same old figure at every redraw, so what counts
+    as new is when a session first saw its figure (`seen_at`), not when it was last drawn; only the newest is kept in
+    account-<uuid>.json. Another figure is shown only for the same 7-day window, or once this session's window is over:
+    an account mixed up by a /login never lends its number. The caps still go by the session's own reading."""
+    path = _sid_file("account", uuid)
+    known = _load(path) or {}
+    rank = lambda x: (x.get("seen_at") or 0, _pct(x) or 0)
+    if _live_pct(known) is None or rank(reading) >= rank(known):
+        _save(path, reading)
+        return reading["seven_day"]
+    mine = reading["seven_day_resets_at"]
+    over = isinstance(mine, (int, float)) and mine < time.time()
+    return known["seven_day"] if over or mine == known.get("seven_day_resets_at") else reading["seven_day"]
+
+
 def statusline(payload):
     rl = payload.get("rate_limits") or {}
     week = (rl.get("seven_day") or {}).get("used_percentage")
@@ -289,16 +306,21 @@ def statusline(payload):
     resets = (rl.get("seven_day") or {}).get("resets_at")
     acct = _reading_account(sid, _account(), resets) if sid else _account()
     if week is not None:
+        prev = _latest(sid)
+        same = (prev.get("seven_day"), prev.get("seven_day_resets_at")) == (week, resets)
         reading = {
             "seven_day": week,
             "seven_day_resets_at": resets,
             "at": time.time(),
+            "seen_at": prev.get("seen_at", 0) if same else time.time(),
             "account": acct,
         }
         if sid:
             _save(_latest_path(sid), reading)
-        if acct:  # for `cap` to show both people's figures; hooks never read it
-            _save(_sid_file("account", acct["uuid"]), reading)
+        if acct:
+            week = _newest_week(acct["uuid"], reading)
+    elif acct:  # no turn yet: the account's figure, if another session has one from this week
+        week = _live_pct(_load(_sid_file("account", acct["uuid"])) or {})
     project = _project_segment(payload)
     # No "(resets Wed 11pm)" after the figure (Eli, 2026-12-17: "I kind of just do indeed know when that is").
     parts = [f"7d {_fmt_pct(week)}"]
