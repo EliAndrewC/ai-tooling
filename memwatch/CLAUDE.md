@@ -129,7 +129,7 @@ reset on 2026-12-17 because the older scans counted the checkout on the laptop d
 
 The scan must never be what slows the laptop (its freezes are disk stalls). So: hourly; idle I/O class +
 nice 19 + `IOWeight=10`/`CPUWeight=10` like `claude.slice` (idle class only works because the NVMe scheduler
-is bfq, set by this-laptop's `fix-memory-priority.sh`; under `none` it does nothing); skips when PSI io
+is bfq; under `none`, which this laptop uses since 2026-12-23, it does nothing); skips when PSI io
 "full" avg60 >= 5%; SIGSTOPs its own `du` while io full avg10 >= 5% and resumes below 2.5%; gives up after
 30 min keeping the last figures. Tunables: `CDISK_SKIP_FULL`, `CDISK_PAUSE_FULL`, `CDISK_MAX_SECS`,
 `CDISK_HISTORY`, `CDISK_STORAGE`. Don't match `du` by command line to pause or kill it: two scans (timer +
