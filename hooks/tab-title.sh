@@ -44,7 +44,8 @@
 #   - if it is a background job (`jobId`, no pane), the tab is the interactive session whose
 #     `parkedJobId` is that job - the tab the user parked it from - and the title uses THAT tab's
 #     name (the background copy is auto-named "<name> (2)" when the name is taken);
-#   - a background job no tab has parked has no tab, and nothing is written.
+#   - a tab showing the job through `claude attach <job id or name>` comes before the tab it was parked from;
+#   - a background job no tab has parked or attached has no tab, and nothing is written.
 # The title escape is written to the pane's own terminal (tmux's #{pane_tty}); tmux's set-titles
 # passes it on to the tab. Outside tmux, a session's own terminal (/proc/<pid>/fd/1) is used.
 #
@@ -290,9 +291,7 @@ if str(me.get("entrypoint") or "").startswith("sdk"):
     sys.exit(0)
 tab = me
 if not me.get("tmux") and me.get("jobId"):
-    tab = next((d for d in regs if d.get("parkedJobId") == me["jobId"]), None)
-    if tab is None:
-        sys.exit(0)  # a background job no tab has parked: no tab to title
+    tab = next((d for d in regs if d.get("parkedJobId") == me["jobId"]), None)  # None: gone (a container restart), or never parked
 tty = ""
 pane = ""
 if me.get("jobId"):
@@ -304,7 +303,7 @@ if me.get("jobId"):
             base = os.path.join(os.environ.get("TAB_TITLE_PROC", "/proc"), p)
             argv = open(base + "/cmdline", "rb").read().split(b"\0")
             argv = [x.decode(errors="replace") for x in argv if x]
-            if "attach" not in argv or argv[argv.index("attach") + 1:argv.index("attach") + 2] != [me["jobId"]]:
+            if "attach" not in argv or argv[argv.index("attach") + 1:argv.index("attach") + 2] not in ([me["jobId"]], [me.get("name")]):
                 continue
             env = dict(x.split("=", 1) for x in open(base + "/environ", "rb").read().decode(errors="replace").split("\0") if "=" in x)
             if env.get("TMUX_PANE"):
@@ -312,6 +311,12 @@ if me.get("jobId"):
                 break
         except (OSError, ValueError, IndexError):
             continue
+if tab is None:
+    # Looked at only after the attach search (2026-12-23: a container restart took the parking tab with it, and the reattached
+    # tab kept the bash title because the hook gave up here first).
+    if not pane:
+        sys.exit(0)  # a background job shown in no tab: nothing to title
+    tab = me
 if not pane and tab.get("tmux"):
     pane = tab["tmux"].rsplit(".", 1)[-1]
 if pane:

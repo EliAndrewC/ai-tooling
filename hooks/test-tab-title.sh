@@ -163,5 +163,17 @@ printf '{"session_id":"sdk"}' | bash "$HOOK" busy
 sleep 0.3
 if ! grep -aq 'coordinator-fa' "$T/pty" && [ "$(titles)" = "$before" ]; then ok "a headless sdk-cli session never titles the tab"; else no "a headless sdk-cli session never titles the tab" "($(grep -ao '[^;]*coordinator-fa' "$T/pty"))"; fi
 rm -f "$T/sessions/sdk-$SESS.json"
+# A background job reattached with `claude attach` titles the attached pane, also when the tab it was parked from is gone
+# (2026-12-23: a container restart). A made-up claude process and tmux; the dry run says which tty it would title.
+mkdir -p "$T/bin"; printf '#!/bin/sh\n[ "$4" = %%77 ] && echo /dev/pts/77\nexit 0\n' > "$T/bin/tmux"; chmod +x "$T/bin/tmux"
+printf '{"pid":%s,"sessionId":"bgj","jobId":"jobtt77","name":"bgname77"}' "$TAB" > "$T/sessions/bgj.json"
+bgtab() { printf '{"session_id":"bgj"}' | PATH="$T/bin:$PATH" TAB_TITLE_DRYRUN=1 bash "$HOOK" busy; }
+[ "$(bgtab)" = "<no tab>" ] && ok "a background job shown in no tab has no tab" || no "a background job shown in no tab has no tab" "($(bgtab))"
+for how in jobtt77 bgname77; do
+  TMUX_PANE=%77 bash -c 'sleep 60; :' claude attach "$how" & AT=$!; PIDS+=("$AT"); sleep 0.3
+  [ "$(bgtab | cut -f3,4)" = "$(printf '/dev/pts/77\tbgname77')" ] && ok "attached by $how, parking tab gone: the attached pane" || no "attached by $how, parking tab gone: the attached pane" "($(bgtab))"
+  pkill -P "$AT" 2>/dev/null; kill "$AT" 2>/dev/null; wait "$AT" 2>/dev/null
+done
+rm -f "$T/sessions/bgj.json"
 echo "passed $PASS, failed $FAIL"
 [ "$FAIL" -eq 0 ]
