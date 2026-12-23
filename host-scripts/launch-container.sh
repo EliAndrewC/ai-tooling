@@ -530,6 +530,16 @@ setup_clipboard() {
     || echo ">> warning: could not set up the clipboard bridge inside '$NAME'." >&2
 }
 
+# `tail` in a container is GNU tail when the image has it (Ubuntu's coreutils are uutils now, with GNU's as gnu*). uutils
+# tail 0.10 watches /dev/null through inotify: `tail -f /dev/null`, the usual way to just wait, ran at 8% of a core each
+# (80 of them: 4 cores, 2026-12-23), and out of inotify instances it polls a followed file at 50%. /usr/local/bin comes
+# before /usr/bin in PATH; programs that call /usr/bin/tail by its path keep uutils'.
+setup_gnu_tail() {
+  podman exec --user root "$NAME" sh -c \
+    '[ -x /usr/bin/gnutail ] && [ ! -e /usr/local/bin/tail ] && ln -s /usr/bin/gnutail /usr/local/bin/tail; exit 0' >/dev/null 2>&1 \
+    || echo ">> warning: could not set up GNU tail inside '$NAME'." >&2
+}
+
 # Commits made in a container (including in new clones) carry the host user's git identity, copied
 # from the host's global git config on every launch so no session needs telling (2026-10-27; the repos'
 # own .git/config already had it, new clones didn't). No host identity: nothing is set.
@@ -618,6 +628,7 @@ open_shell() {
   write_prompt
   set_git_identity
   setup_clipboard
+  setup_gnu_tail
   # A container launched before the tmux step (2026-09-26) has no tmux: install it
   # now, as container root like the package step, whatever the attach path - the
   # one exception to "attaching installs nothing", because every shell depends on
