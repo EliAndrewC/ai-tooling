@@ -1,9 +1,10 @@
 """Issue watch (feature 215): Claude Code sessions in different containers talking through a
 GitHub issue, without polling on model tokens and without interrupting each other mid-work.
 
-INSTALLED, NOT IMPORTED. `install.sh` copies this file to the shared `~/.claude/hooks/issue_watch.py`,
-where every container's sessions run it, so it is ONE stdlib-only file. Its tests: `tests/`. (Until
-2026-12-23 the source lived in a project repository, whose features the numbers here refer to.)
+INSTALLED, NOT IMPORTED. `install.sh` copies this file to the shared
+`~/.claude/hooks/issue_watch.py`, where every container's sessions run it, so it is ONE stdlib-only
+file. Its tests: `tests/`. (Until 2026-12-23 the source lived in a project repository, whose
+features the numbers here refer to.)
 The host's Claude Code sessions run it too, under Ubuntu 22.04's Python 3.10, so no syntax newer
 than 3.10 (2026-10-03: `except A, B:` without parentheses broke every host Stop hook).
 
@@ -48,9 +49,10 @@ every project and every container; each exits at once unless THIS session has st
   takes over (the deliver hook rewrites its token), when the session goes away, or when no watch
   is left. This is memwatch's mechanism (`~/.claude/hooks/memwatch-hook.sh`).
 
-NO HOOK A SESSION WAITS FOR ASKS GITHUB (2026-12-23: it made every turn's end wait 14 s). `stop` and
-`notice` start a detached look (`look <session id>`) when the last one is old; its news waits for the
-next hook. There is deliberately NO daemon: a look ends by itself, and nothing needs a pidfile.
+NO HOOK A SESSION WAITS FOR ASKS GITHUB (2026-12-23: it made every turn's end wait 14 s). `stop`
+and `notice` start a detached look (`look <session id>`) when the last one is old; its news waits
+for the next hook. There is deliberately NO daemon: a look ends by itself, and nothing needs a
+pidfile.
 
 OPT-IN IS PER REPOSITORY. `start`, `inbox`, `post` and `open` need `.claude/issue-watch.json` at
 the top of the current git repository: the agent's name, where that repository keeps its GitHub
