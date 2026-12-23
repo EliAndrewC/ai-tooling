@@ -1166,7 +1166,7 @@ def main(
             payload = json.loads(stdin() or '{}')
             mode = argv[1] if len(argv) > 1 else ''
             return hook(mode, payload, opener=opener, clock=clock, process=process)
-        except Exception:  # noqa: BLE001 - a hook must never break a session
+        except Exception:
             return 0, '', ''
     if argv[:1] == ['look']:
         look_now(argv[1], opener, clock())
