@@ -220,7 +220,11 @@ it runs `memwatch/memguard.py`. Every stalled sample logs in use, the raw figure
 14:49 a Claude Code update put disk I/O stall at 25%, and the slice was 12–16% stalled at 6.3 of 10 GB.
 memguard killed an innocent 0.3 GB process, which did nothing for the storm. It now logs `memguard: NOT
 killing: …` instead. Reclaiming a huge dentry cache at the cap stalls the slice too (2026-11-19: 29–36% at
-2/3 samples with ~2.6 GB in use), which the same gate now covers. memguard.py:
+2/3 samples with ~2.6 GB in use), which the same gate now covers.
+**Early kill (2026-12-22):** below that line it also kills when all three hold: in use within 2 GB of the cap, `active_file` at most 256 MB
+(no file cache left to drop, so programs' own code is being re-read) and the third sample at ≥ 60% stalled. That state froze the desktop for
+10-15 s while the gate refused for 2 min. The journal says `memguard: early: …`. On that day's log it would have added 12 kills to 9.
+memguard.py:
 
 1. Picks the process in the slice with the most anonymous memory. Never Claude Code, conmon, tini, tmux etc.
    Claude Code started by its versioned path has `comm` = its version (`2.1.321`); `is_claude()` matches that
@@ -246,12 +250,14 @@ The kernel's own OOM kills (at the cap, without thrashing) are still reported by
 can't be targeted: the process is gone before memwatch can read its environment.
 
 - **Tuning:** `MEMGUARD_FULL_PCT` (10), `MEMGUARD_SAMPLES` (3), `MEMGUARD_INTERVAL` (2 s), `MEMGUARD_NEAR_CAP_MB` (1024),
+  `MEMGUARD_EARLY_CAP_MB` (2048), `MEMGUARD_EARLY_FILE_MB` (256), `MEMGUARD_EARLY_PCT` (60; 1000 turns the early kill off),
   `MEMGUARD_EPISODE_GAP` (60 s), `MEMGUARD_REPEAT_WINDOW` (900 s), `MEMGUARD_DRY_RUN=1` (log only); set with
   `Environment=` in a drop-in for `memwatch.service`. The journal logs every 2 s sample at ≥ 2% stalled, to tune
   against. For scale: in the 2026-10-02 freeze the whole *system* was fully stalled on memory 20–60% of the
   time (the slice is at least that). Normal cap hits stay ≤ 1–2% system-wide. A small throwaway cgroup
   thrashing a file only reached 7–13%.
-- **Test the near-cap gate** with a fake slice dir (files `memory.max`, `memory.current`, `memory.stat`,
+- **Test when it kills:** `memwatch/test-memguard-gate.sh` (~8 s, fake slices, dry run; ends `all passed`).
+- **Test the near-cap gate by hand** with a fake slice dir (files `memory.max`, `memory.current`, `memory.stat`,
   `memory.events`, and `memory.pressure` whose `full … total=` climbs 60000 every 0.25 s), run with
   `MEMWATCH_SLICE=<dir> MEMWATCH_DIR=<scratch> MEMGUARD_INTERVAL=1 MEMGUARD_DRY_RUN=1 timeout 8 ./memwatch-events.sh`.
   At `memory.current` 10.3 GB: with `memory.stat` mostly `active_file`/`slab_reclaimable` (anon 2 GB) you should see

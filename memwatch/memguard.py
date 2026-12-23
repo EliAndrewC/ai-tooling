@@ -193,7 +193,7 @@ ws = gb(a.ws / 1024)
 hm = time.strftime("%H:%M")
 L = a.label + (": " if a.label else "")
 what = "%s in the %s container (%s GB)" % (vcomm, where, gb(size))
-why = ("The Claude containers were at their shared %s GB memory cap (%s GB in use, not counting caches) and fully stalled "
+why = ("The Claude containers were at or close to their shared %s GB memory cap (%s GB in use, not counting caches) and fully stalled "
        "on memory %.0f%% of the time. That state slows every container's sessions and builds to a crawl (before the "
        "desktop got priority, it once froze the laptop for 18 minutes, 2026-10-02)" % (cap, ws, a.stall))
 if len(group) > 1:

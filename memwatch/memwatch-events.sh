@@ -18,6 +18,9 @@
 # (2026-10-03: a Claude Code update, containers at 6.3 of 10 GB) stalls the slice on memory too, and
 # so does reclaiming a huge dentry/inode cache at the cap (2026-11-19: 36% stalls with 2.6 GB in use);
 # killing a container process does nothing for either.
+# Early kill: further below the cap (MEMGUARD_EARLY_CAP_MB) it also kills when the kernel has almost no
+# file cache left to drop (active_file <= MEMGUARD_EARLY_FILE_MB) and the stall is >= MEMGUARD_EARLY_PCT %:
+# the containers are then thrashing on their own program code (2026-12-22: 10-15 s desktop freeze).
 #
 # Test without touching the real slice (events are prefixed "TEST"):
 #   MEMWATCH_SLICE=<cgroup dir> MEMWATCH_LABEL=TEST MEMWATCH_INTERVAL=2 ./memwatch-events.sh
@@ -31,6 +34,9 @@ G_INTERVAL="${MEMGUARD_INTERVAL:-2}"
 G_PCT="${MEMGUARD_FULL_PCT:-10}"
 G_SAMPLES="${MEMGUARD_SAMPLES:-3}"
 G_NEAR_MB="${MEMGUARD_NEAR_CAP_MB:-1024}"
+G_EARLY_MB="${MEMGUARD_EARLY_CAP_MB:-2048}"
+G_EARLY_FILE_MB="${MEMGUARD_EARLY_FILE_MB:-256}"
+G_EARLY_PCT="${MEMGUARD_EARLY_PCT:-60}"
 LABEL="${MEMWATCH_LABEL:+$MEMWATCH_LABEL: }"
 mkdir -p "$MW_DIR/events" "$MW_DIR/seen"
 
@@ -84,6 +90,14 @@ emit() {  # emit <text>
   echo "event $seq: $1"
 }
 
+early_kill() {  # below the near-cap line, but thrashing with no file cache left? uses g_ws, g_cap, stall
+  local af
+  [ "$stall" -ge $(( G_EARLY_PCT * 10 )) ] && [ "$g_ws" -ge $(( g_cap - G_EARLY_MB * 1048576 )) ] || return 1
+  af=$(awk '$1=="active_file"{print $2}' "$SLICE/memory.stat" 2>/dev/null)
+  [ -n "$af" ] && [ "$af" -le $(( G_EARLY_FILE_MB * 1048576 )) ] || return 1
+  echo "memguard: early: $(gb "$g_ws") of $(gb "$g_cap") GB in use, but active_file is only $((af / 1048576)) MB and the stall $((stall / 10))%"
+}
+
 full_us() { awk '$1=="full"{for(i=2;i<=NF;i++) if(sub(/^total=/,"",$i)) print $i}' "$SLICE/memory.pressure" 2>/dev/null; }
 
 kills() { awk '$1=="oom_kill"{print $2}' "$SLICE/memory.events" 2>/dev/null || echo 0; }
@@ -108,7 +122,7 @@ while :; do
       [ "$stall" -ge 20 ] && echo "memguard: slice fully stalled on memory $((stall / 10)).$((stall % 10))%"
       hot=0; hot_sum=0
     fi
-    if [ "$hot" -ge "$G_SAMPLES" ] && [ -n "${g_cap:-}" ] && [ "$g_ws" -lt $(( g_cap - G_NEAR_MB * 1048576 )) ]; then
+    if [ "$hot" -ge "$G_SAMPLES" ] && [ -n "${g_cap:-}" ] && [ "$g_ws" -lt $(( g_cap - G_NEAR_MB * 1048576 )) ] && ! early_kill; then
       echo "memguard: NOT killing: memory in use $(gb "$g_ws") GB is more than ${G_NEAR_MB} MB below the $(gb "$g_cap") GB cap, so this stall is disk/swap pressure or the kernel reclaiming caches, not processes filling the cap"
       hot=0; hot_sum=0
     elif [ "$hot" -ge "$G_SAMPLES" ]; then
