@@ -48,6 +48,8 @@ its commas ("but, uh, I" -> "but I"), moves the capital ("done. Um, not" -> "don
 even where one belonged (his choice). Not a `pattern` rule: a replacement string can't move the capital.
 Checked 2026-12-22 on 10,633 past prompts: 512 changed, no broken punctuation, idempotent.
 
+", like," between two commas is a `pattern` rule, not a `fillers` entry: as a filler it also turned "things I like, such as tea" into "things I such as tea".
+
 ## Shift+Enter makes a new line
 
 GNOME Terminal (VTE 0.68) sends the same byte, `\r`, for Enter and Shift+Enter (measured 2026-12-16, also with
