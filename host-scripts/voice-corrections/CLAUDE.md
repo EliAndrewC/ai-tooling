@@ -42,13 +42,13 @@ before pressing Enter. If he presses Enter sooner, the same correction is applie
 
 ## Verbal tics ("uh", "um", "ah")
 
-One rule, `{"fillers": ["uh", "um", "ah"]}`, first in the file so the other rules see the text without them. It strikes the word with
+One rule, `{"fillers": ["uh", "um", "ah"]}`, near the top of the file so the later rules see the text without them. It strikes the word with
 its commas ("but, uh, I" -> "but I"), moves the capital ("done. Um, not" -> "done. Not") and drops a trailing "Uh,". Change the list:
 `voice-corrections fillers uh um ah er` (`--mid-only W`: strike W only inside a sentence); turn off: `voice-corrections remove fillers`. Left alone: "hmm", anything in backticks or against a quote, UH/ER in capitals, and a bare one mid-sentence without commas. Both commas go
 even where one belonged (his choice). Not a `pattern` rule: a replacement string can't move the capital.
 Checked 2026-12-22 on 10,633 past prompts: 512 changed, no broken punctuation, idempotent.
 
-", like," between two commas is a `pattern` rule, not a `fillers` entry: as a filler it also turned "things I like, such as tea" into "things I such as tea".
+", like," between two commas (also ", uh, like," and ", like, um,") is a `pattern` rule placed before the fillers rule, which would eat its comma, and not a `fillers` entry: as a filler it also turned "things I like, such as tea" into "things I such as tea".
 
 ## Shift+Enter makes a new line
 
