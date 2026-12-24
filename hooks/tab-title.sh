@@ -45,7 +45,8 @@
 #     `parkedJobId` is that job - the tab the user parked it from - and the title uses THAT tab's
 #     name (the background copy is auto-named "<name> (2)" when the name is taken);
 #   - a tab showing the job through `claude attach <job id or name>` comes before the tab it was parked from;
-#   - a background job no tab has parked or attached has no tab, and nothing is written.
+#   - failing both, a tab running `claude agents` (it shows jobs too, and names none) when this is the only live background job ever prompted;
+#   - a background job no tab has parked or shows has no tab, and nothing is written.
 # The title escape is written to the pane's own terminal (tmux's #{pane_tty}); tmux's set-titles
 # passes it on to the tab. Outside tmux, a session's own terminal (/proc/<pid>/fd/1) is used.
 #
@@ -294,7 +295,17 @@ if not me.get("tmux") and me.get("jobId"):
     tab = next((d for d in regs if d.get("parkedJobId") == me["jobId"]), None)  # None: gone (a container restart), or never parked
 tty = ""
 pane = ""
+agents = ""
+def same_ns(base):  # the host sees the containers processes too, and their panes are not its panes
+    try:
+        return os.readlink(base + "/ns/pid") == os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return True  # unreadable: so is its environment, and the caller skips it
 if me.get("jobId"):
+    # A bare `claude agents` tab shows a job without naming it. After a respawn it kept the client message "cc-detach-msg;ERESPAWNING: worker
+    # stalled, restarting" as its title (GM, 2026-12-24). Used last, and only when no other live background job could be the one shown
+    # (a job never prompted is a blank one the view opened: 6247cd99, the same day).
+    only = not any(d.get("jobId") and d["jobId"] != me["jobId"] and d.get("promptedAt") for d in regs)
     # `claude attach <job>` in another tmux pane shows the job there, and that attach client has no registry entry of
     # its own: title ITS pane, not the pane the job was parked from (GM, 2026-12-20: the reattached diagram tab kept the bash title
     # "agent:/diagram" while the titles went to the old pane).
@@ -303,10 +314,13 @@ if me.get("jobId"):
             base = os.path.join(os.environ.get("TAB_TITLE_PROC", "/proc"), p)
             argv = open(base + "/cmdline", "rb").read().split(b"\0")
             argv = [x.decode(errors="replace") for x in argv if x]
-            if "attach" not in argv or argv[argv.index("attach") + 1:argv.index("attach") + 2] not in ([me["jobId"]], [me.get("name")]):
+            view = only and argv[-1:] == ["agents"] and os.path.basename((argv[-2:-1] or [""])[0]) == "claude" and same_ns(base)
+            if not view and ("attach" not in argv or argv[argv.index("attach") + 1:argv.index("attach") + 2] not in ([me["jobId"]], [me.get("name")])):
                 continue
             env = dict(x.split("=", 1) for x in open(base + "/environ", "rb").read().decode(errors="replace").split("\0") if "=" in x)
-            if env.get("TMUX_PANE"):
+            if view:
+                agents = agents or env.get("TMUX_PANE") or ""
+            elif env.get("TMUX_PANE"):
                 pane = env["TMUX_PANE"]
                 break
         except (OSError, ValueError, IndexError):
@@ -314,6 +328,7 @@ if me.get("jobId"):
 if tab is None:
     # Looked at only after the attach search (2026-12-23: a container restart took the parking tab with it, and the reattached
     # tab kept the bash title because the hook gave up here first).
+    pane = pane or agents
     if not pane:
         sys.exit(0)  # a background job shown in no tab: nothing to title
     tab = me

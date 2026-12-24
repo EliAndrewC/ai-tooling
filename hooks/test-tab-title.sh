@@ -174,6 +174,14 @@ for how in jobtt77 bgname77; do
   [ "$(bgtab | cut -f3,4)" = "$(printf '/dev/pts/77\tbgname77')" ] && ok "attached by $how, parking tab gone: the attached pane" || no "attached by $how, parking tab gone: the attached pane" "($(bgtab))"
   pkill -P "$AT" 2>/dev/null; kill "$AT" 2>/dev/null; wait "$AT" 2>/dev/null
 done
+# A bare `claude agents` tab shows the job without naming it (2026-12-24: it kept a respawn message as its title)
+TMUX_PANE=%77 bash -c 'sleep 60; :' claude agents & AT=$!; PIDS+=("$AT"); sleep 0.3
+[ "$(bgtab | cut -f3,4)" = "$(printf '/dev/pts/77\tbgname77')" ] && ok "a claude agents tab, the only job" || no "a claude agents tab, the only job" "($(bgtab))"
+printf '{"pid":%s,"sessionId":"bgk","jobId":"jobtt78","name":"other78"}' "$TAB" > "$T/sessions/bgk.json"
+[ "$(bgtab | cut -f4)" = bgname77 ] && ok "a claude agents tab, the other job blank" || no "a claude agents tab, the other job blank" "($(bgtab))"
+printf '{"pid":%s,"sessionId":"bgk","jobId":"jobtt78","name":"other78","promptedAt":5}' "$TAB" > "$T/sessions/bgk.json"
+[ "$(bgtab)" = "<no tab>" ] && ok "a claude agents tab, two jobs: no guess" || no "a claude agents tab, two jobs: no guess" "($(bgtab))"
+rm -f "$T/sessions/bgk.json"; pkill -P "$AT" 2>/dev/null; kill "$AT" 2>/dev/null; wait "$AT" 2>/dev/null
 rm -f "$T/sessions/bgj.json"
 echo "passed $PASS, failed $FAIL"
 [ "$FAIL" -eq 0 ]
