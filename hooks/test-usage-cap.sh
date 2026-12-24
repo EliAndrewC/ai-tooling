@@ -253,6 +253,18 @@ check "a session in a worktree: its subagent's write counts" '1 researcher$' "$(
 rm -r "$WDIR/sidW"
 check "a session in a worktree, quiet: the count alone" 'cap 90% · 1 researcher$' "$(pg)"
 
+# WHY (2026-12-24): research also runs as a plain `claude -p` in a page tree, with no queue: 8 ran and the line said 3.
+proc() { mkdir -p "$FPROC/$1" "$2"; ln -sfn "$2" "$FPROC/$1/cwd"; printf "$3" >"$FPROC/$1/cmdline"; }  # pid, directory, argv
+proc 5001 "$REPO/.worktrees/pages" '/x/bin/claude\0-p\0do it\0'
+check "the queue's own session is not counted twice" 'cap 90% · 1 researcher$' "$(pg)"
+proc 5002 "$REPO/.worktrees/pages7/specs" 'claude\0-p\0do it\0'; proc 5003 "$REPO/.worktrees/pages7" 'claude\0-p\0more\0'
+check "a session with no queue counts, its tree once" '· 2 researchers$' "$(pg)"
+proc 5004 "$REPO/.worktrees/b1" 'claude\0-p\0build\0'; proc 5005 "$REPO/.worktrees/pages8" 'bash\0-c\0claude -p x\0'; proc 5006 "$REPO/.worktrees/pages9" 'claude\0--resume\0x\0'
+check "a builder, a shell and an open window are no researchers" '· 2 researchers$' "$(pg)"
+mv "$RUN" "$RUN.off"
+check "no queue at all: the sessions alone" 'cap 90% · 1 researcher$' "$(rm -r "$FPROC/5001"; pg)"
+mv "$RUN.off" "$RUN"; rm -r "$FPROC"/500[2-6]
+
 # With the project's builders segment, the researchers join its count (2026-12-22); a warning keeps a part of its own
 mkdir -p "$REPO/scripts"; export USAGE_CAP_SEGMENT_CACHE="$REPO/cache"
 bseg() { printf '#!/bin/sh\necho "%s"\n' "$1" >"$REPO/scripts/statusline-segment"; chmod +x "$REPO/scripts/statusline-segment"; }

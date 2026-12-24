@@ -473,6 +473,30 @@ def _runner_work(log):
         return None
 
 
+def _research_trees(root):
+    """The page trees (`<root>/.worktrees/pages<N>`) where a headless `claude -p` is at work. WHY (Eli, 2026-12-24): research
+    sessions also run without the page runner, and the line said 3 while 8 ran. None are found when /proc cannot be read."""
+    proc = os.environ.get("USAGE_CAP_PROC") or "/proc"
+    tree = re.compile(re.escape(os.path.join(root, ".worktrees")) + r"/pages\d*(?=/|$)")
+    found = set()
+    try:
+        pids = [d for d in os.listdir(proc) if d.isdigit()]
+    except OSError:
+        return found
+    for pid in pids:
+        try:
+            with open(os.path.join(proc, pid, "cmdline"), "rb") as fh:
+                args = fh.read(200).split(b"\0")
+            if os.path.basename(args[0]) != b"claude" or args[1:2] != [b"-p"]:
+                continue
+            m = tree.match(os.readlink(os.path.join(proc, pid, "cwd")))
+        except OSError:
+            continue
+        if m:
+            found.add(m[0])
+    return found
+
+
 def _pages(payload):
     """The page sessions, as (how many queues are live, a DEAD warning or None); None when there are none (Eli,
     2026-11-24): `make page-session` queues run as detached headless sessions the interface cannot list, so a window
@@ -493,7 +517,7 @@ def _pages(payload):
             return None
         projects = os.environ.get("USAGE_CAP_PROJECTS") or os.path.expanduser("~/.claude/projects")
         tdir = os.path.join(projects, re.sub(r"[^A-Za-z0-9]", "-", root))
-        now, live = time.time(), []
+        now, live, trees = time.time(), [], _research_trees(root)
         for name in os.listdir(pdir):
             if not (name.startswith("run-") and name.endswith(".log")):
                 continue
@@ -527,17 +551,18 @@ def _pages(payload):
             if now - last > PAGES_FORGET:
                 continue
             live.append((max(0, int(now - last)), log))
-        if not live:
+            trees.add((work or _runner_work(log) or log).rstrip("/"))
+        if not trees:
             return None
-        # A count, not a brief (Eli, 2026-12-13: "I'd prefer it to be simpler, e.g. `2 researchers`"): each live queue is one
-        # top-level research session; its own subagents (source readers, search passes) are not counted. A dead or quiet
+        # A count, not a brief (Eli, 2026-12-13: "I'd prefer it to be simpler, e.g. `2 researchers`"): each page tree with a live queue
+        # or a session of its own is one top-level research session; its own subagents (source readers, search passes) are not counted. A dead or quiet
         # queue still says so, the worst one's minutes.
         # `_fold_researchers` words the count.
         dead = [idle for idle, log in live if idle >= 60 and not _runner_alive(log)]
         if dead:
-            return len(live), f"DEAD {max(dead) // 60}m (its runner is gone: start it again)"
+            return len(trees), f"DEAD {max(dead) // 60}m (its runner is gone: start it again)"
         # No QUIET notice (Eli, 2026-12-22: a watchdog should catch a problem; without one he need not see that it is quiet).
-        return len(live), None
+        return len(trees), None
     except Exception:
         return None
 
