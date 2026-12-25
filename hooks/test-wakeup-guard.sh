@@ -123,6 +123,13 @@ mkdir -p "$T/rusty/rust/guard/src/guards" && touch "$T/rusty/rust/guard/src/guar
 PROJECT="$T/rusty" stop_call s10 "$T/plain.jsonl" "[$(cron 43582eac "$WAKE_PROMPT")]"; rc=$?
 [ "$rc" -eq 0 ] && ok "...and beside the project's Rust copy" || no "blocked beside the project's Rust copy" "(rc=$rc)"
 
+# 2026-12-25: the source moved again (12-19), so the marker file is what a project should keep
+for own in .claude/own-wakeup-guard rust/guard/tree_rules/src/guards/wakeup_hooks.rs; do
+  P="$T/own-$(basename "$own")"; mkdir -p "$P/$(dirname "$own")" && touch "$P/$own"
+  PROJECT="$P" stop_call s11 "$T/plain.jsonl" "[$(cron 43582eac "$WAKE_PROMPT")]"; rc=$?
+  [ "$rc" -eq 0 ] && ok "...and with $own" || no "blocked beside $own" "(rc=$rc)"
+done
+
 echo
 echo "  test-wakeup-guard: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

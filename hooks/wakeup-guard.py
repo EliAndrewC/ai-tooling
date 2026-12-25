@@ -32,9 +32,10 @@ UNREADABLE INPUT: the ScheduleWakeup layer fails CLOSED (a call that cannot be s
 loop is refused); the Stop layer fails OPEN (without the transcript it cannot tell a wakeup from a
 reminder Eli asked for).
 
-STANDS ASIDE in a project that wires its own copy (`$CLAUDE_PROJECT_DIR/scripts/hooks/wakeup-hooks.sh`, or since its port
-`rust/guard/src/guards/wakeup_hooks.rs`: diagram and its trees), so a session there is not told everything twice; the Stop
-entry in ~/.claude/settings.json tests the same files before Python starts (2026-12-16, diagram 477 T627).
+STANDS ASIDE in a project that wires its own copy (diagram and its trees), so a session there is not told everything twice. Such a
+project says so with an empty file `.claude/own-wakeup-guard`; its guard's source paths (OWN_COPIES) also count, for trees older than the
+marker. A path alone broke twice when the source moved (12-16; again 12-19, unseen until 2026-12-25): every Stop then read the whole
+transcript here, 2 s for 354 MB and past the 10 s limit when the disk was busy.
 
 Wired in ~/.claude/settings.json: PreToolUse (matcher ScheduleWakeup) -> `wakeup-guard.py pretool`,
 Stop -> `wakeup-guard.py stop`. Tests: bash ~/.claude/hooks/test-wakeup-guard.sh
@@ -48,7 +49,8 @@ SENTINEL = "<<autonomous-loop-dynamic>>"
 
 # A project's own copy of this guard, any of these files under its root: diagram's shell until its port, its Rust guard since
 # (2026-12-16, diagram 477 T627: the shell's path alone missed the port, and every diagram Stop read the whole transcript here).
-OWN_COPIES = (("scripts", "hooks", "wakeup-hooks.sh"), ("rust", "guard", "src", "guards", "wakeup_hooks.rs"))
+OWN_COPIES = ((".claude", "own-wakeup-guard"), ("rust", "guard", "tree_rules", "src", "guards", "wakeup_hooks.rs"),
+              ("scripts", "hooks", "wakeup-hooks.sh"), ("rust", "guard", "src", "guards", "wakeup_hooks.rs"))
 
 
 def is_loop_prompt(text):
