@@ -720,6 +720,16 @@ note_missing_host_scripts() {
     echo ">> note: '$NAME' works in $have; a fresh launch would use $WORKDIR (and that path's Claude"
     echo "   memory and /resume history). Relaunch with --fresh to move it (finish its work first)."
   fi
+  # A mount the repo declares now but this container lacks (declared after it was made, or its source
+  # was missing at launch): whatever is written there lives in the container and is lost with it.
+  local m dst
+  while IFS= read -r m; do
+    dst="${m#*:}"
+    [ -n "$m" ] && ! grep -qxF -- "$dst" <<<"${mounts// /$'\n'}" || continue
+    echo ">> WARNING: '$NAME' does not have the declared mount ${m%%:*} -> $dst; files written there live only"
+    echo "   in the container. Make sure ${m%%:*} exists (relative to the repo), copy what's worth keeping into it,"
+    echo "   then relaunch with --fresh (this removes the container, so finish its work first)."
+  done < <(read_directive container-mounts)
   # Same for a project that gained .volume-overrides/ after its container was made: until it is
   # recreated it runs as the host's account, which is the thing the overrides exist to prevent.
   if [ -d "$REPO_ROOT/.volume-overrides" ] && ! grep -q '/home/agent/.claude/.credentials.json' <<<"$mounts"; then
@@ -1089,6 +1099,7 @@ while IFS= read -r m; do
   host="$(resolve_host_path "$host_raw")"
   if [ ! -e "$host" ]; then
     echo ">> warning: mount source '$host_raw' -> '$host' does not exist; skipping." >&2
+    echo "   Files written to $container_path will be lost with the container. Fix: mkdir -p '$host', then relaunch with --fresh." >&2
     continue
   fi
   missing=""

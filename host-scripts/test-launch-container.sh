@@ -56,6 +56,21 @@ check "git identity: the host's name and email are passed to the container" 'gre
 check "git identity: no hardcoded identity in the launcher" '! grep -q "user.email [a-z]*@" "$HERE/launch-container.sh"'
 check "git identity: unset on the host -> no podman exec at all" '[ -z "$(gid "" "")" ]'
 
+# --- declared mounts: one the running container lacks is named on attach; a missing source prints the fix
+note() ( # note <mounts the container has>: the attach notes for a repo declaring ..:/up and .cache-x:/c/x
+  printf '<!-- container-mounts: ..:/up .cache-x:/c/x -->\n' > "$T/decl.md"
+  podman() { case "$*" in *Mounts*) echo "$1 $MOUNTS" ;; *) echo /w ;; esac; }
+  MOUNTS="$1"; CLAUDE_MD="$T/decl.md"; NAME=claude-x; WORKDIR=/w; REPO_ROOT="$T"
+  eval "$(sed -n '/^read_directive() {/,/^}/p; /^note_missing_host_scripts() {/,/^}/p' "$HERE/launch-container.sh")"
+  note_missing_host_scripts
+)
+NOTE="$(note "/host-scripts /up /c/x-other")"
+check "attach: a declared mount the container lacks is named" 'grep -q "declared mount .cache-x -> /c/x;" <<<"$NOTE" && grep -q -- "--fresh" <<<"$NOTE"'
+check "attach: a declared mount it has is not named" '! grep -q "declared mount \.\. " <<<"$NOTE"'
+check "attach: all declared mounts present -> no warning" '! grep -q "declared mount" <<<"$(note "/host-scripts /up /c/x")"'
+newrepo nosrc; printf '<!-- container-mounts: .cache-x:/c/x -->\n' >> "$T/nosrc/CLAUDE.md"; launch nosrc
+check "launch: a missing mount source is skipped and the fix printed" '! vols nosrc | grep -q ":/c/x" && grep -q "mkdir -p .$T/nosrc/.cache-x" <<<"$OUT"'
+
 # --- no .volume-overrides/: nothing extra, no override line
 newrepo plain
 launch plain
