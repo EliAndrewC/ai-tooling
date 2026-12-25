@@ -20,7 +20,8 @@
 #   PreToolUse        -> tab-title.sh busy   (also covers a background task waking
 #                                             the session, which is not a prompt; an
 #                                             AskUserQuestion call shows ASK instead)
-#   PermissionRequest -> tab-title.sh ask    (a permission dialog is showing)
+#   PermissionRequest -> tab-title.sh ask    (a permission dialog is showing; not a
+#                                             subagent's in bypass mode)
 #   PostToolUse       -> tab-title.sh busy   (the question was answered / the permission
 #                                             granted, so back to BUSY)
 #   Stop              -> tab-title.sh stop   (reads the hook's JSON: non-empty
@@ -261,6 +262,17 @@ fi
 state="${1:-}"
 case "$state" in idle|busy|ask|stop) ;; *) exit 0 ;; esac
 input="$(cat 2>/dev/null)"
+
+# A SUBAGENT'S PROMPT IN BYPASS MODE IS NOT FOR YOU (Eli, 2026-12-25): it shows in no tab, and prompt-timeout.py refuses it after 2 minutes;
+# meanwhile the idle diagram tab said ASK. The icon stays as it is. The main thread's prompts, and any prompt outside bypass mode, still show ASK.
+if [ "$state" = ask ] && printf '%s' "$input" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+    sys.exit(0 if isinstance(d.get("agent_id"), str) and d["agent_id"] and d.get("permission_mode") == "bypassPermissions" else 1)
+except Exception:
+    sys.exit(1)
+' 2>/dev/null; then exit 0; fi
 
 # -> "<session pid>\t<tab pid>\t<tty>\t<tab name>", or nothing when this session has no tab to title.
 target=$(printf '%s' "$input" | python3 -c '

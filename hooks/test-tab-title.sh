@@ -139,6 +139,15 @@ printf '{"session_id":"e2e","hook_event_name":"SessionStart","source":"compact"}
 classify "[]" >/dev/null
 printf '{"session_id":"e2e","hook_event_name":"SessionStart","source":"compact"}' | bash "$HOOK" idle; sleep 0.3
 [ "$(titles | awk '{print $(NF-1)}')" = ✳ ] && ok "a compaction after a plain Stop is IDLE" || no "a compaction after a plain Stop is IDLE" "($(titles))"
+# A subagent's permission prompt in bypass mode is refused by prompt-timeout.py, not answered by Eli (2026-12-25).
+ask_after_idle() {  # ask_after_idle <more payload json> -> the icon after a plain Stop, then a permission prompt
+  classify "[]" >/dev/null
+  printf '{"session_id":"e2e","hook_event_name":"PermissionRequest","tool_name":"Bash"%s}' "$1" | bash "$HOOK" ask
+  sleep 0.3; titles | awk '{print $(NF-1)}'
+}
+[ "$(ask_after_idle ',"permission_mode":"bypassPermissions","agent_id":"a1"')" = ✳ ] && ok "a subagent's prompt in bypass mode keeps the icon" || no "a subagent's prompt in bypass mode keeps the icon" "($(titles))"
+[ "$(ask_after_idle ',"permission_mode":"bypassPermissions"')" = ❯ ] && ok "the main thread's prompt in bypass mode is ASK" || no "the main thread's prompt in bypass mode is ASK" "($(titles))"
+[ "$(ask_after_idle ',"permission_mode":"default","agent_id":"a1"')" = ❯ ] && ok "a subagent's prompt outside bypass mode is ASK" || no "a subagent's prompt outside bypass mode is ASK" "($(titles))"
 [ "$(classify "[$(lw w1 "$LANE")]")" = ✳ ] && ok "make lane-wait alone is IDLE" || no "make lane-wait alone is IDLE"
 [ "$(classify "[$(lw w1 "scripts/gates/l7r-gate.sh lane wait")]")" = ✳ ] && ok "l7r-gate lane wait alone is IDLE" || no "l7r-gate lane wait alone is IDLE"
 [ "$(classify "[$(lw w1 "$LANE"),$(lw w2 "cargo build")]")" = ⏳ ] && ok "other work beside lane-wait keeps the hourglass" || no "other work beside lane-wait keeps the hourglass"
