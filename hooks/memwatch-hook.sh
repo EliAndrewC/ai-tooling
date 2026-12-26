@@ -17,6 +17,8 @@
 # listed in events/<seq>.to (by session id, or by container pid namespace + claude pid, which still
 # matches after /clear changes the id), events/<seq>.txt to everyone else. An empty .txt reaches no
 # one else: that is how a host session sends one container session a message (memwatch/CLAUDE.md).
+# An event with a marker file events/<seq>.quiet asks nothing of anyone (a scheduled cap change): `deliver` shows it in a
+# turn that is open anyway, `wait` never wakes a session for it (2026-12-26).
 # Events are delivered for 60 minutes. A session or subagent seen for the first time gets only the
 # last 10 minutes' events. Never fails a hook: every path but the wake-up exits 0.
 
@@ -105,6 +107,10 @@ def take(key):
             f.seek(0); f.truncate(); f.write(str(top))
         return out
 
+def loud(seen, top):
+    """Whether an event after `seen` may wake a session: any without a .quiet marker."""
+    return any(not os.path.exists(os.path.join(mw, "events", "%d.quiet" % n)) for n in range(seen + 1, top + 1))
+
 if mode == "deliver":
     agent = inp.get("agent_id") or ""
     key = sid + ("." + agent if agent and "/" not in agent else "")
@@ -150,7 +156,8 @@ try:
             seen = int(open(seen_path).read().strip() or 0)
         except (OSError, ValueError):
             seen = 0
-        if latest() > seen:
+        top = latest()
+        if top > seen and loud(seen, top):
             msgs = take(sid)
             if msgs:
                 sys.stderr.write(HEAD + "\n\n".join(msgs) + "\n")

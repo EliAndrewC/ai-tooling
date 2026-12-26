@@ -171,6 +171,8 @@ session whose job died with "Killed" / exit 137 then knows why, and doesn't just
     `session_crons`, it waits and exits 2 on a new event, which **wakes the idle session**. With nothing
     in flight it exits at once, so a session that's simply done is not woken; it sees the event with
     Eli's next prompt. The next Stop replaces the waiter.
+  - An empty file `events/<seq>.quiet` marks an event that asks nothing of anyone (ram-hours' scheduled cap changes, 2026-12-26):
+    it is shown in the next open turn and never wakes a session. Test: `hooks/test-memwatch-quiet.sh`.
   - Events are delivered for 60 min. A session or subagent seen for the first time gets only the last 10 min.
 - **Gap:** work Claude launched outside its own task tracking (`nohup … &`) doesn't count as
   "something running", so that session isn't woken.
