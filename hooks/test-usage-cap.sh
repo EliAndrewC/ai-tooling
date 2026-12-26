@@ -315,6 +315,11 @@ check "a feature's research task, its neighbours not read" "${FRONT}8 \\+ 1res /
 printf -- '- [ ] T1 one\n' >"$REPO/specs/closed/features/521-x/tasks.md"
 printf -- '- [x] T13 two (research: rendering)\n' >"$REPO/specs/closed/features/521-x/archive/tasks-done/001.md"
 check "a feature's documentation task, archived" "${FRONT}8 \\+ 1doc / 8 builders\$" "$(pg)"
+mkdir -p "$REPO/specs/open/features/521-x/tasks"
+printf -- '---\nid: F521.T13\nresearch: physical\n---\n' >"$REPO/specs/open/features/521-x/tasks/F521.T13.md"
+check "a feature's task with a file of its own: that decides" "${FRONT}8 \\+ 1res / 8 builders\$" "$(pg)"
+sed -i 's/physical/rendering/' "$REPO/specs/open/features/521-x/tasks/F521.T13.md"; rm "$REPO/specs/closed/features/521-x/archive/tasks-done/001.md"
+check "...and as documentation" "${FRONT}8 \\+ 1doc / 8 builders\$" "$(pg)"
 rm "$REPO/.git/page-sessions/index.txt"
 check "no index: a researcher" "${FRONT}8 \\+ 1res / 8 builders\$" "$(pg)"
 rm "$RUN"; bseg '8 / 8 builders'

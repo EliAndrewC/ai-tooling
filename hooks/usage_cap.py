@@ -533,13 +533,14 @@ def _is_doc(root, work, sid):
         for base in [d for d in (work, root) if d]:  # the session's own tree first: the main checkout can be older
             if not os.path.isdir(base):  # a container's path, seen from the host
                 base = os.path.join(root, ".worktrees", os.path.basename(base.rstrip("/")))
-            kinds = set()
-            if where == "standalone":
-                for path in glob.glob(os.path.join(glob.escape(base), "specs", "*", "standalone-tasks", task + ".md")):
-                    with open(path, encoding="utf-8", errors="replace") as fh:
-                        kinds.update(re.findall(r"^research:[ \t]*(.*?)[ \t]*$", fh.read().split("\n---", 1)[0], re.M))
-            else:
-                feature = os.path.join(glob.escape(base), "specs", "*", "features", where + "-*")
+            kinds, specs = set(), os.path.join(glob.escape(base), "specs", "*")
+            feature = os.path.join(specs, "features", where + "-*")
+            own = (os.path.join(specs, "standalone-tasks", task + ".md") if where == "standalone"
+                   else os.path.join(feature, "tasks", f"F{where}.{task}.md"))
+            for path in glob.glob(own):  # a file of its own: the header's field
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    kinds.update(re.findall(r"^research:[ \t]*(.*?)[ \t]*$", fh.read().split("\n---", 1)[0], re.M) or ["none"])
+            if where != "standalone" and not kinds:  # an older feature's task: a line of its lists
                 for part in ("tasks.md", "tasks-done.md", os.path.join("archive", "tasks-done", "*.md")):
                     for path in glob.glob(os.path.join(feature, part)):
                         with open(path, encoding="utf-8", errors="replace") as fh:
