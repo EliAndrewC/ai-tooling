@@ -44,6 +44,7 @@ hook path exits 0 silently.
 """
 
 import hashlib
+import glob
 import json
 import os
 import re
@@ -346,17 +347,27 @@ def statusline(payload):
 
 
 def _fold_researchers(pages, project):
-    """(the researchers' own part or None, the project segment). A project segment that opens with a builders count takes
-    the researchers into it: `8 + 1doc / 8 builders` -> `8 + 1doc + 1res / 8 builders` (Eli, 2026-12-22), leaving only a
-    DEAD warning as a part of its own. Without such a segment (another project, or it failed or was slow) the
-    count stands alone: `1 researcher`."""
+    """(the page sessions' own part or None, the project segment). A project segment that opens with a builders count takes
+    them into it: `8 + 1doc / 8 builders` -> `8 + 1doc + 1res / 8 builders` (Eli, 2026-12-22), leaving only a DEAD warning
+    as a part of its own; a page session on documentation joins the doc count, `8 + 2doc` (Eli, 2026-12-26: `_is_doc`).
+    Without such a segment (another project, or it failed or was slow) the counts stand alone: `1 researcher`."""
     if not pages:
         return None, project
-    n, warning = pages
+    res, doc, warning = pages
     m = BUILDERS.match(project or "")
     if m:
-        return (f"researcher {warning}" if warning else None), f"{m[1]} + {n}res{project[m.end(1):]}"
-    return f"{n} researcher{'' if n == 1 else 's'}" + (f" · {warning}" if warning else ""), project
+        count = m[1]
+        if doc:
+            had = re.search(r" \+ (\d+)doc\b", count)
+            if had:
+                count = f"{count[:had.start(1)]}{int(had[1]) + doc}{count[had.end(1):]}"
+            else:
+                count += f" + {doc}doc"
+        if res:
+            count += f" + {res}res"
+        return (f"{'researcher' if res else 'doc session'} {warning}" if warning else None), count + project[m.end(1):]
+    words = [f"{n} {word}{'' if n == 1 else 's'}" for n, word in ((res, "researcher"), (doc, "doc session")) if n]
+    return " + ".join(words) + (f" · {warning}" if warning else ""), project
 
 
 BUILDERS = re.compile(r"(\d+(?: \+ \d+[A-Za-z]+)*) / \d+ builders?\b")
@@ -497,8 +508,53 @@ def _research_trees(root):
     return found
 
 
+def _is_doc(root, work, sid):
+    """Whether a page session's task is documentation, not research. WHY (Eli, 2026-12-26): one correcting a citation from the
+    project's own archive showed as `1res` while research was switched off. `page-sessions/index.txt` maps the session to its
+    brief, the brief's last `YOUR WORK:` line names the task (`the task standalone S1464`, `the task 521 T13`), and the task's
+    own text says `research: rendering` (documentation) or `physical` / `sources` (research). Only a plain `rendering` is
+    documentation: anything missing, unreadable or mixed stays a researcher, so research started by mistake still shows."""
+    try:
+        brief = None
+        with open(os.path.join(root, ".git", "page-sessions", "index.txt"), encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                w = ln.split(None, 1)
+                if len(w) == 2 and w[0] == sid:
+                    brief = w[1].strip()
+        # The index has the container's paths (/diagram/.git/...); on the host the same repository stands elsewhere.
+        if not brief or "/.git/" not in brief:
+            return False
+        with open(os.path.join(root, ".git", brief.split("/.git/", 1)[1]), encoding="utf-8", errors="replace") as fh:
+            named = [ln for ln in fh if ln.startswith("YOUR WORK:")]
+        m = re.search(r"\bthe task (standalone S\d+|\d+ T\d+)\b", named[-1]) if named else None
+        if not m:
+            return False
+        where, task = m[1].split()
+        for base in [d for d in (work, root) if d]:  # the session's own tree first: the main checkout can be older
+            if not os.path.isdir(base):  # a container's path, seen from the host
+                base = os.path.join(root, ".worktrees", os.path.basename(base.rstrip("/")))
+            kinds = set()
+            if where == "standalone":
+                for path in glob.glob(os.path.join(glob.escape(base), "specs", "*", "standalone-tasks", task + ".md")):
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        kinds.update(re.findall(r"^research:[ \t]*(.*?)[ \t]*$", fh.read().split("\n---", 1)[0], re.M))
+            else:
+                feature = os.path.join(glob.escape(base), "specs", "*", "features", where + "-*")
+                for part in ("tasks.md", "tasks-done.md", os.path.join("archive", "tasks-done", "*.md")):
+                    for path in glob.glob(os.path.join(feature, part)):
+                        with open(path, encoding="utf-8", errors="replace") as fh:
+                            for block in re.split(r"^(?=- \[.\] |#)", fh.read(), flags=re.M):
+                                if re.match(r"- \[.\] " + task + r"\b", block):
+                                    kinds.update(re.findall(r"\bresearch: *([\w-]+)", block) or ["none"])
+            if kinds:
+                return kinds == {"rendering"}
+    except Exception:
+        pass
+    return False
+
+
 def _pages(payload):
-    """The page sessions, as (how many queues are live, a DEAD warning or None); None when there are none (Eli,
+    """The page sessions, as (how many are research, how many documentation, a DEAD warning or None); None when there are none (Eli,
     2026-11-24): `make page-session` queues run as detached headless sessions the interface cannot list, so a window
     waiting on one looked frozen. For a queue started in this session's repository that has not ended: which brief is
     running and how long since that session (or a subagent of it) last wrote. Reads the queue's run log (`.git/page-
@@ -517,7 +573,7 @@ def _pages(payload):
             return None
         projects = os.environ.get("USAGE_CAP_PROJECTS") or os.path.expanduser("~/.claude/projects")
         tdir = os.path.join(projects, re.sub(r"[^A-Za-z0-9]", "-", root))
-        now, live, trees = time.time(), [], _research_trees(root)
+        now, live, trees, docs = time.time(), [], _research_trees(root), {}
         for name in os.listdir(pdir):
             if not (name.startswith("run-") and name.endswith(".log")):
                 continue
@@ -551,18 +607,22 @@ def _pages(payload):
             if now - last > PAGES_FORGET:
                 continue
             live.append((max(0, int(now - last)), log))
-            trees.add((work or _runner_work(log) or log).rstrip("/"))
+            work = work or _runner_work(log)
+            tree = (work or log).rstrip("/")
+            trees.add(tree)
+            docs[tree] = docs.get(tree, True) and _is_doc(root, work, origin.get(sid, sid))
         if not trees:
             return None
         # A count, not a brief (Eli, 2026-12-13: "I'd prefer it to be simpler, e.g. `2 researchers`"): each page tree with a live queue
         # or a session of its own is one top-level research session; its own subagents (source readers, search passes) are not counted. A dead or quiet
         # queue still says so, the worst one's minutes.
-        # `_fold_researchers` words the count.
+        # `_fold_researchers` words the count. A session with no queue has no brief to read: a researcher.
+        doc = sum(docs.values())
         dead = [idle for idle, log in live if idle >= 60 and not _runner_alive(log)]
         if dead:
-            return len(trees), f"DEAD {max(dead) // 60}m (its runner is gone: start it again)"
+            return len(trees) - doc, doc, f"DEAD {max(dead) // 60}m (its runner is gone: start it again)"
         # No QUIET notice (Eli, 2026-12-22: a watchdog should catch a problem; without one he need not see that it is quiet).
-        return len(trees), None
+        return len(trees) - doc, doc, None
     except Exception:
         return None
 

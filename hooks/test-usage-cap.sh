@@ -289,6 +289,34 @@ bseg '2 + 1LR / 3 builders, 5 queued'
 check "a capital suffix folds too" "${FRONT}2 \\+ 1LR \\+ 1res / 3 builders, 5 queued\$" "$(pg)"
 bseg 'lane idle'
 check "a segment with no builders count: the researcher stands alone" "${FRONT}1 researcher · lane idle\$" "$(pg)"
+# WHY (2026-12-26): a page session on documentation (its task says `research: rendering`) showed as `1res` with research off
+BRIEF="$REPO/.git/l7r-lane/research/pages.md"; mkdir -p "${BRIEF%/*}" "$REPO/specs/open/standalone-tasks" "$REPO/specs/closed/features/521-x/archive/tasks-done"
+echo 'sidW /diagram/.git/l7r-lane/research/pages.md' >"$REPO/.git/page-sessions/index.txt"
+work() { printf 'Where the last line opens `YOUR WORK:`\nYOUR WORK: %s\n' "$1" >"$BRIEF"; }
+task() { printf -- '---\nid: S14\n%s\n---\nresearch: physical\n' "$1" >"$REPO/specs/open/standalone-tasks/S14.md"; }
+bseg '8 + 1doc / 8 builders · lane idle'; work 'item 2, the task standalone S14, in pages'; task 'research: rendering'
+check "a documentation task joins the doc count" "${FRONT}8 \\+ 2doc / 8 builders · lane idle\$" "$(pg)"
+printf 'started sidC s1-write.md\n' >"$RUN2"; : >"$TDIR/sidC.jsonl"
+check "beside a researcher: each its own count" "${FRONT}8 \\+ 2doc \\+ 1res / 8 builders" "$(pg)"
+rm "$RUN2" "$TDIR/sidC.jsonl"
+bseg '8 / 8 builders'; check "no doc count yet: one is added" "${FRONT}8 \\+ 1doc / 8 builders\$" "$(pg)"
+bseg 'lane idle'; check "no builders count: said alone" "${FRONT}1 doc session · lane idle\$" "$(pg)"
+bseg '8 / 8 builders'
+for t in 'research: physical' 'research: sources' 'kind: docs/map' 'research: rendering or physical'; do
+  task "$t"; check "a task with '$t' stays a researcher" "${FRONT}8 \\+ 1res / 8 builders\$" "$(pg)"
+done
+task 'research: rendering'; work 'item 1, the finished work in pages that staging lacks'
+check "a brief naming no task: a researcher" "${FRONT}8 \\+ 1res / 8 builders\$" "$(pg)"
+work 'item 2, the task standalone S99, in pages'
+check "a task with no file: a researcher" "${FRONT}8 \\+ 1res / 8 builders\$" "$(pg)"
+work 'item 2, the task 521 T13, in pages'
+printf -- '- [ ] T1 one\n  research: rendering\n- [ ] T13 two\n  research: physical\n- [ ] T14 three\n  research: rendering\n' >"$REPO/specs/closed/features/521-x/tasks.md"
+check "a feature's research task, its neighbours not read" "${FRONT}8 \\+ 1res / 8 builders\$" "$(pg)"
+printf -- '- [ ] T1 one\n' >"$REPO/specs/closed/features/521-x/tasks.md"
+printf -- '- [x] T13 two (research: rendering)\n' >"$REPO/specs/closed/features/521-x/archive/tasks-done/001.md"
+check "a feature's documentation task, archived" "${FRONT}8 \\+ 1doc / 8 builders\$" "$(pg)"
+rm "$REPO/.git/page-sessions/index.txt"
+check "no index: a researcher" "${FRONT}8 \\+ 1res / 8 builders\$" "$(pg)"
 rm "$RUN"; bseg '8 / 8 builders'
 check "no researcher: the builders count untouched" "${FRONT}8 / 8 builders\$" "$(pg)"
 unset USAGE_CAP_SEGMENT_CACHE
