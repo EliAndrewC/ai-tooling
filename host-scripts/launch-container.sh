@@ -1150,6 +1150,29 @@ echo ">> starting '$NAME' detached (workdir $WORKDIR) from $IMAGE"
 podman run "${RUN_ARGS[@]}" "$IMAGE" sleep infinity >/dev/null
 peer_after_start "${PEER_SOCKS:-}"
 
+# Podman makes the missing parent folders of a mount as root: a mount at ~/.config/x left all of ~/.config
+# unwritable to the agent (2026-12-27). Hand those between the home and the mount to the agent; never the
+# mount itself or anything in it (it is the host's).
+own_mount_parents() { # own_mount_parents <home> <destination>...
+  local home="$1" d; shift
+  for d in "$@"; do
+    case "$d" in "$home"/*) : ;; *) continue ;; esac
+    d="$(dirname "$d")"
+    while [ "$d" != "$home" ] && [ "$d" != / ]; do printf '%s\n' "$d"; d="$(dirname "$d")"; done
+  done | sort -u
+}
+MOUNT_DESTS=()
+for ((i = 0; i < ${#RUN_ARGS[@]}; i++)); do
+  [ "${RUN_ARGS[i]}" = --volume ] || continue
+  v="${RUN_ARGS[i+1]#*:}"; MOUNT_DESTS+=( "${v%%:*}" )
+done
+mapfile -t PARENTS < <(own_mount_parents /home/agent "${MOUNT_DESTS[@]}")
+if [ "${#PARENTS[@]}" -gt 0 ]; then
+  podman exec --user root "$NAME" sh -c '
+    for d in "$@"; do [ "$(stat -c %u "$d" 2>/dev/null)" = 0 ] && chown 1000:1000 "$d" && chmod 755 "$d"; done; :' _ "${PARENTS[@]}" \
+    || echo ">> warning: could not hand the folders above the mounts to the agent: ${PARENTS[*]}" >&2
+fi
+
 # ---- system packages (fresh containers only) ----
 #
 # Baseline alsa-utils gives /voice a working `arecord` (its first-choice

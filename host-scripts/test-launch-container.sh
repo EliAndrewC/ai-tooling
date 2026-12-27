@@ -260,5 +260,14 @@ OFFSET_SH="$(sed -n "/^peer_after_start() {/,/^}/p" "$HERE/launch-container.sh" 
 mkdir -p "$T/rt/cc-socks"; BASE=$(( $(cat /proc/sys/kernel/ns_last_pid) + 300 )); sh -c "$OFFSET_SH" _ "$T/rt/cc-socks" "$BASE"
 check "pid offset: the in-container command forks up to the base (real sh, this pid namespace)" '[ "$(cat /proc/sys/kernel/ns_last_pid)" -ge "$BASE" ] && [ "$(stat -c %a "$T/rt")" = 700 ]'
 
+# --- folders podman makes as root above a mount are handed to the agent (2026-12-27: ~/.config)
+OMP=$(eval "$(sed -n '/^own_mount_parents() {/,/^}/p' "$HERE/launch-container.sh")"; own_mount_parents /home/agent /home/agent/.config/x /home/agent/.cache/a/b /home/agent/.claude /up /home/agentx/y/z | tr '\n' ' ')
+check "mount parents: only those between the home and a mount" '[ "$OMP" = "/home/agent/.cache /home/agent/.cache/a /home/agent/.config " ]'
+newrepo parents; mkdir -p "$T/parents/.keys"; printf '<!-- container-mounts: .keys:/home/agent/.config/x -->\n' >> "$T/parents/CLAUDE.md"
+cp "$T/bin/podman" "$T/podman.plain"; sed -i '2i [ "$1" = exec ] \&\& printf "%s\\n" "$*" >> "$FAKE_RUN_ARGS.exec"' "$T/bin/podman"
+launch parents; cp "$T/podman.plain" "$T/bin/podman"
+check "mount parents: the launch hands ~/.config over, as root" 'grep -q "chown 1000:1000" "$T/parents.args.exec" && grep -qE "_ .*/home/agent/.config( |$)" "$T/parents.args.exec"'
+check "mount parents: never the mount itself" '! grep -qE "_ .*/home/agent/.config/x" "$T/parents.args.exec"'
+
 rm -rf "$T"
 [ "$FAIL" -eq 0 ] && echo "all green" || { echo "FAILURES"; exit 1; }
