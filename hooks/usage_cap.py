@@ -391,6 +391,9 @@ def _project_segment(payload):
         while root and root != "/":
             seg = os.path.join(root, "scripts", "statusline-segment")
             if os.path.isfile(seg) and os.access(seg, os.X_OK):
+                kept = _kept_segment(root, seg)
+                if kept:
+                    return kept
                 cache = os.path.join(SEGMENT_CACHE_DIR, root.strip("/").replace("/", "_") or "root")
                 try:
                     out = subprocess.run([seg], cwd=root, capture_output=True, text=True, timeout=SEGMENT_TIMEOUT)
@@ -411,6 +414,31 @@ def _project_segment(payload):
             root = os.path.dirname(root)
         return None
     except Exception:
+        return None
+
+
+KEPT_FRESH, KEPT_STALE = 10, 120  # seconds: `fresh` and `stale` of the diagram's scripts/statusline-segment
+
+
+def _kept_segment(root, seg):
+    """The line a project keeps in <git common dir>/l7r-lane/segment.txt (the line, then the second it was made), read here
+    because under load the start of a shell alone can pass SEGMENT_TIMEOUT. Past KEPT_FRESH the script is started and not
+    waited for: it starts the refresh. None where there is no such file or its line is past KEPT_STALE: the script is asked."""
+    try:
+        git = os.path.join(root, ".git")
+        if os.path.isfile(git):  # a worktree: `gitdir: <common>/worktrees/<name>`
+            with open(git) as f:
+                git = os.path.join(root, f.read().split(":", 1)[1].strip().rsplit("/worktrees/", 1)[0])
+        with open(os.path.join(git, "l7r-lane", "segment.txt")) as f:
+            line, made = f.read().splitlines()[:2]
+        age = time.time() - int(made)
+        if not line.strip() or age > KEPT_STALE:
+            return None
+        if age >= KEPT_FRESH:
+            subprocess.Popen([seg], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        return line.strip()[:SEGMENT_MAX_CHARS]
+    except (OSError, ValueError, IndexError):
         return None
 
 
