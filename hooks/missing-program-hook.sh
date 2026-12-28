@@ -24,12 +24,19 @@
 # A program that IS here, in a per-user folder off that shell's PATH (~/.cargo/bin, ~/.local/bin ...), is not missing: the
 # notice gives its path instead (2026-12-22: told "Missing: cargo, rustc", an agent installed other versions from apt over rustup's).
 #
+# What each check found is read from its output; a check whose output says neither yes nor no (its answer redirected, piped on or
+# thrown away) is answered by looking for the program here, where the command ran (2026-12-26: `command -v git >/dev/null` was noted
+# as missing, `dpkg -s x 2>/dev/null` was not). Off-PATH programs get the sudo reminder too, beside their path.
+#
+# PROCESS: CONTAINER_MISSING_PROGRAM_SUDO.found_silent, CONTAINER_MISSING_PROGRAM_SUDO.sudo_reminder, CONTAINER_MISSING_PROGRAM_SUDO.off_path_named
+# (names in the decision record kept by the project that uses this hook most).
 # Self-test: ~/.claude/hooks/test-missing-program-hook.sh. Never fails a hook: every path exits 0.
 # Test seams: MPH_ROOT replaces / for the container markers, and when it is set MPH_CONTAINER_ENV replaces $container.
+# MPH_PATH replaces the PATH the looking is done on.
 
 command -v python3 >/dev/null 2>&1 || exit 0  # a container with no python3: say nothing rather than fail the hook
 exec python3 -c '
-import json, os, re, shlex, sys
+import json, os, re, shlex, shutil, subprocess, sys
 
 def in_container():
     root = os.environ.get("MPH_ROOT")
@@ -52,13 +59,26 @@ SHELL_MISSING = [
     re.compile(r"^(?:/usr/bin/|/bin/)?env: [\x27‘]?([^\s\x27’:]+)[\x27’]?: No such file or directory", re.M),
     re.compile(r"^([^\s:]+): command not found\s*$", re.M),
 ]
-NO_MODULE = re.compile(r"No module named [\x27\"]?([\w.]+)")
+# As Python opens it (or pytest, or `python -m`): the words inside a printed line are a mention (2026-12-26).
+NO_MODULE = re.compile(r"(?m)(?:^(?:E\s+)?|\()(?:\w*Error: |\S*python[\d.]*: )No module named [\x27\"]?([\w.]+)")
 BIN_PATH = re.compile(r"^(?:/usr/local/bin|/usr/bin|/bin|/usr/sbin|/sbin|/opt/\S+|~?/[^\s]*\.local/bin|\$HOME/\.local/bin)/")
 
 def stray_path(m):
-    """`bash: line 3: /tmp/x/out.log: No such file or directory` is a redirect into a missing directory, not a missing
-    program: a path outside the bin directories reported "No such file" is left alone (misfire 2026-10-03)."""
-    return "/" in m.group(1) and "No such file" in m.group(0) and not BIN_PATH.match(m.group(1))
+    """`bash: line 3: out.log: No such file or directory` is a redirect from or into a missing file, not a missing program: the
+    shell says that of a program only when it was called by its path, so a name outside the bin directories is left alone
+    (misfires 2026-10-03, and 2026-12-24 with no slash in the name). env says it of a plain name too."""
+    if "No such file" not in m.group(0) or BIN_PATH.match(m.group(1)):
+        return False
+    return "/" in m.group(1) or not re.match(r"(?:/usr/bin/|/bin/)?env:", m.group(0))
+
+# A quoted or escaped stretch (kept), a redirect with its target, or a trailing comment (both dropped).
+NOT_WORDS = re.compile(r"(\\.|\x27[^\x27]*\x27|\"(?:\\.|[^\"\\])*\")"
+                       r"|(?:(?<![^\s;|&()])(?:\d+|&))?(?:<<<|<<-?|<>|<&|>&|>>|>\||<|>)(?!\()[ \t]*(?:\\.|\x27[^\x27]*\x27|\"(?:\\.|[^\"\\])*\"|[^\s<>();|&])*"
+                       r"|(?<!\S)#[^\n]*", re.S)
+
+def drop_redirects(command):
+    """The command without its redirects and comments: neither is an argument of the program before it (2026-12-24)."""
+    return NOT_WORDS.sub(lambda m: m.group(1) or " ", command)
 
 def split_unquoted(command):
     """The parts of a shell line between ; && || | and newlines OUTSIDE quotes: a quoted argument is data - a ledger line
@@ -96,7 +116,7 @@ def segments(command):
     """Simple commands of a shell line: split on ; && || | and newlines (quotes respected loosely). A heredoc body is data,
     not commands: a prose line beginning "which ..." was read as a which-check and every word reported missing (2026-10-02)."""
     out = []
-    command = HEREDOC.sub(r"\1", command)
+    command = drop_redirects(HEREDOC.sub(r"\1", command))
     for part in split_unquoted(command):
         try:
             words = shlex.split(part, posix=True)
@@ -111,68 +131,122 @@ def segments(command):
     return out
 
 VIEWERS = {"cat", "sed", "head", "tail", "grep", "rg", "less", "awk", "wc", "nl", "cut", "sort", "uniq", "cd"}
+PRINTERS = VIEWERS | {"echo", "printf", "ls", "find", "diff", "git"}  # these too, unless a $( ) in the command runs something else
+
+GIT_READS = re.compile(r"git (?:(?:-C|-c) \S+ |--?[\w-]+(?:=\S+)? )*(?:grep|show|log|diff|blame|status|ls-files|cat-file)\b")
 
 def viewing_only(command):
     """A command that only prints files: its output is the text of the files, so an error message quoted in one (a test of
     this hook, read with sed) is a mention, not a failure (misfire 2026-10-03); only the viewer itself can be missing.
     Returns the viewers named, or an empty set when anything else runs."""
-    heads = {os.path.basename(w[0]) for w in segments(command)}
-    return heads if heads and heads <= VIEWERS else set()
+    heads = {"git" if GIT_READS.match(" ".join(w)) else os.path.basename(w[0]) + " " * (w[0] == "git") for w in segments(command)}
+    return heads if heads and heads <= (VIEWERS if "$(" in command or "`" in command else PRINTERS) else set()
+
+PROGRAM = re.compile(r"^(?=.*[A-Za-z\[])(?:\$HOME/)?[\w@%+:.~/\[-]+$")
 
 def checks(command):
-    """(tool, program) for every existence check in the command."""
-    out = []
+    """(tool, program) for every existence check in the command; the variable of a `for` loop stands for each of its words."""
+    out, loops = [], {}
     segs = segments(command)
+    def add(name, args):
+        for a in args:
+            a = a.rstrip(")") if "(" not in a else a
+            var = next((v for v in loops if a.find("$" + v) >= 0 or a.find("${" + v + "}") >= 0), None)
+            for word in loops[var] if var else [""]:
+                out.append((name, a.replace("${%s}" % var, word).replace("$%s" % var, word)))
     for i, w in enumerate(segs):
+        if w[0] == "for" and w[2:3] == ["in"]:
+            loops[w[1]] = w[3:]
+            continue
         tool, args = w[0].rsplit("/", 1)[-1], [a for a in w[1:] if not a.startswith("-")]
+        pip = "pip" if "/" not in w[0] else "a pip of its own"
         if tool == "command" and "-v" in w[1:3]:
-            out += [("command -v", a) for a in w[w.index("-v") + 1:] if not a.startswith("-")]
+            add("command -v", [a for a in w[w.index("-v") + 1:] if not a.startswith("-")])
         elif tool in ("which", "type", "hash", "whereis"):
-            out += [(tool, a) for a in args]
+            add(tool, args)
         elif tool in ("dpkg", "dpkg-query") and any(f in w for f in ("-s", "-l", "-W", "--status", "--list", "--show")):
-            out += [("dpkg", a) for a in args]
+            add("dpkg", args)
         elif tool == "apt" and "list" in w and "--installed" in w:
-            out += [("apt list", a) for a in args if a != "list"]
+            add("apt list", [a for a in args if a != "list"])
         elif tool == "apt-cache" and "policy" in w:
-            out += [("apt-cache policy", a) for a in args if a != "policy"]
+            add("apt-cache policy", [a for a in args if a != "policy"])
         elif tool in ("pip", "pip3") and "show" in w:
-            out += [("pip show", a) for a in args if a != "show"]
+            add(pip + " show", [a for a in args if a != "show"])
         elif tool.startswith("python") and "-m" in w and "pip" in w and "show" in w:
-            out += [("pip show", a) for a in args if a not in ("pip", "show")]
+            add(pip + " show", [a for a in args if a not in ("pip", "show")])
         elif tool in ("pip", "pip3") and "list" in w and i + 1 < len(segs) and segs[i + 1][0] == "grep":
-            out += [("pip list | grep", a) for a in segs[i + 1][1:] if not a.startswith("-")]
+            add(pip + " list", [a for a in segs[i + 1][1:] if not a.startswith("-")])
         elif tool in ("test", "[", "[["):
-            out += [("test -x", a) for j, a in enumerate(w) if j > 0 and w[j - 1] in ("-x", "-f", "-e") and BIN_PATH.match(a)]
+            add("test " + ("-x" if "-x" in w else "-e"), [a for j, a in enumerate(w) if j > 0 and w[j - 1] in ("-x", "-f", "-e")])
         elif tool == "ls":
-            out += [("ls", a) for a in args if BIN_PATH.match(a)]
-    return out
+            add("ls", args)
+    return [(t, a) for t, a in out if not t.startswith(("test", "ls")) or BIN_PATH.match(a)]
 
-def missing_by_check(tool, prog, text, failed):
+def said(tool, prog, text):
+    """What the output says of the program: True it is missing, False it is here, None neither."""
     base = re.escape(prog.rsplit("/", 1)[-1])
-    p = re.escape(prog)
+    def has(rx, flags=re.M):
+        return bool(re.search(rx, text, flags))
     if tool in ("which", "command -v"):
-        found = re.search(r"(?m)^(?:\S*/)?" + base + r"\s*$", text) or re.search(r"(?m)^(?:alias |function )?" + base + r"\b", text)
-        return not found
-    if tool == "type":
-        return bool(re.search(base + r": not found", text)) or (failed and not re.search(r"(?m)^" + base + r" is ", text))
-    if tool == "hash":
-        return bool(re.search(base + r": not found", text))
-    if tool == "whereis":
-        m = re.search(r"(?m)^" + base + r":(.*)$", text)
-        return m is None or not m.group(1).strip()
-    if tool == "dpkg":
-        return bool(re.search(r"(?i)(package [\x27`‘]?" + base + r"[\x27`’]? is not installed|no packages found matching " + base + r"|dpkg-query: no packages found)", text))
-    if tool == "apt list":
-        return not re.search(r"(?m)^" + base + r"/", text)
-    if tool == "apt-cache policy":
-        return bool(re.search(r"Installed: \(none\)", text)) or not re.search(r"(?m)^" + base + r":", text)
-    if tool in ("pip show", "pip list | grep"):
-        return bool(re.search(r"(?i)package\(s\) not found", text)) or (tool == "pip list | grep" and not re.search(r"(?im)^" + base + r"\s", text))
-    if tool == "test -x":
+        # A bare name alone on its line is no answer: a loop echoes it as readily as `command -v` prints a builtin.
+        yes, no = has(r"^\S*/" + base + r"\s*$") or has(r"^(?:alias " + base + r"=|function " + base + r"\b)"), has(r"\bno " + base + r" in \(")
+    elif tool in ("type", "hash"):
+        yes, no = has(r"^" + base + r" is (?:an? |/|hashed|aliased)"), has(r"(?<![\w-])" + base + r": not found")
+    elif tool == "whereis":
+        yes, no = has(r"^" + base + r":[ \t]*\S"), has(r"^" + base + r":[ \t]*$")
+    elif tool == "dpkg":
+        yes = has(r"^(?:Status: install ok installed|ii\s+" + base + r"(?::\S+)?\s)") and has(r"^(?:Package:|ii)\s+" + base + r"(?::\S+)?(?:\s|$)")
+        no = has(r"(?:package [\x27`‘]?" + base + r"[\x27`’]? is not installed|no packages found matching " + base + r"(?:\s|$))", re.M | re.I)
+    elif tool == "apt list":
+        yes, no = has(r"^" + base + r"/"), False
+    elif tool == "apt-cache policy":
+        yes, no = has(r"^" + base + r":\n\s+Installed: (?!\(none\))"), has(r"^" + base + r":\n\s+Installed: \(none\)")
+    elif tool.endswith(" show"):
+        yes, no = has(r"^Name: " + base + r"\s*$", re.M | re.I), has(r"package\(s\) not found:.*(?<![\w-])" + base + r"(?![\w-])", re.I)
+    elif tool.endswith(" list"):
+        yes, no = has(r"^\S*" + base + r"\S*\s", re.M | re.I), False
+    elif tool == "ls":
+        yes, no = has(r"(?:^|\s)" + re.escape(prog) + r"(?:\s|$)"), has(r"cannot access [\x27‘]?" + re.escape(prog) + r"[\x27’]?: No such file or directory")
+    else:
+        yes, no = False, False  # test prints nothing
+    return True if no else False if yes else None
+
+def answers(argv, path=None):
+    try:
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3, text=True,
+                              env=dict(os.environ, PATH=path) if path else None).stdout
+    except Exception:
+        return None
+
+def looked(tool, prog, command, failed):
+    """Whether the program is missing, by looking for it here: for a check whose output does not say. Where this shell cannot know
+    (the command set a PATH or used a pip of its own), the command having failed is the only sign."""
+    path = os.environ.get("MPH_PATH") or os.environ.get("PATH", "")
+    if tool in ("which", "command -v", "type", "hash", "whereis"):
+        if re.search(r"(?<![\w-])" + re.escape(prog) + r"\s*\(\s*\)", command):
+            return False  # a function the command itself defines
+        if re.search(r"(?<!\w)PATH=|/activate\b", command):
+            return failed
+        return answers([shutil.which("bash") or "/bin/bash", "-c", "type -- \"$1\" >/dev/null 2>&1 && echo here || echo gone", "_", os.path.expandvars(os.path.expanduser(prog))], path) == "gone\n"
+    if tool in ("dpkg", "apt list", "apt-cache policy"):
+        query = shutil.which("dpkg-query", path=path)
+        got = answers([query, "-W", "-f=${db:Status-Status}\\n", prog]) if query else None
+        return got is not None and "installed" not in got.split()
+    if tool.startswith("a pip of its own"):
         return failed
-    if tool == "ls":
-        return bool(re.search(r"cannot access [\x27‘]?" + p + r"[\x27’]?: No such file or directory", text))
-    return False
+    if tool.startswith("pip"):
+        from importlib import metadata
+        flat = lambda n: re.sub(r"[-_.]+", "-", n or "").lower()
+        names = [flat(d.metadata["Name"]) for d in metadata.distributions()]
+        return not any(flat(prog) in n if tool == "pip list" else flat(prog) == n for n in names)
+    full = os.path.expandvars(os.path.expanduser(prog))
+    return not (os.access(full, os.X_OK) if tool == "test -x" else os.path.lexists(full))
+
+def missing_by_check(tool, prog, command, text, failed):
+    told = said(tool, prog, text)
+    if told is None and PROGRAM.match(prog):
+        return looked(tool, prog, command, failed)
+    return bool(told)
 
 USER_BINS = ("~/.cargo/bin", "~/.local/bin", "~/bin", "~/go/bin", "/usr/local/go/bin", "~/.npm-global/bin", "~/.bun/bin", "~/.deno/bin")
 
@@ -207,10 +281,10 @@ def main():
     missing = []
     heads = viewing_only(command)
     for rx in SHELL_MISSING:
-        missing += [m.group(1) for m in rx.finditer(text) if not stray_path(m) and (not heads or m.group(1) in heads)]
+        missing += [m.group(1) for m in rx.finditer(text) if not stray_path(m) and PROGRAM.match(m.group(1)) and (not heads or m.group(1) in heads)]
     if not heads:
         missing += ["python module " + m.group(1) for m in NO_MODULE.finditer(text)]
-    missing += [prog for tool, prog in checks(command) if missing_by_check(tool, prog, text, failed)]
+    missing += [prog for tool, prog in checks(command) if missing_by_check(tool, prog, command, text, failed)]
     missing = list(dict.fromkeys(m.strip("\x27\"‘’") for m in missing if m))
     if not missing:
         return
@@ -222,6 +296,8 @@ def main():
     if here:
         msg = ("Installed, but not on this shell\x27s PATH: " + ", ".join(here.values()) + ". Do not install another copy: call it by that "
                "path, or run export PATH=\"" + ":".join(dict.fromkeys(os.path.dirname(p) for p in here.values())) + ":$PATH\" first. ")
+        if not missing:
+            msg += "This container has passwordless sudo, for a program that is not installed at all. "
     if missing:
         msg += ("Missing: " + ", ".join(missing) + ". This container has passwordless sudo - install what is missing "
            "(sudo apt-get install -y <package>, pip install <package>) rather than working around it or going without. ")
