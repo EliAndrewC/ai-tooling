@@ -7,7 +7,7 @@ Reads the disk columns sysmon.sh writes (~/this-laptop/docs/memory/logs/sysmon-D
 tell whether the disk is the bottleneck: the drive has no fixed maximum MB/s (it has stalled at 10 MB/s), so a share of one
 would look fine in a stall. Delay = average ms per read or write, for the whole drive (everything on the laptop, the image
 included; the kernel keeps no figure for the desktop alone) and for the loop-mounted image alone (IMAGE_NAME: the diagram
-container's partition: its own queue plus the drive). Levels, green/yellow/red: LEVELS below. Reads: 20 ms is the level the
+container's partition: its own queue plus the drive), and for the external drive while it's plugged in (ext.; one more row gives its speed and space). Levels, green/yellow/red: LEVELS below. Reads: 20 ms is the level the
 2026-12-18 stalls were measured by. Writes: a GUESS, higher because programs rarely wait for a write (it goes to RAM first);
 on 2026-12-19 under normal build load the drive's were 1-8 ms, the image's 4-23 ms.
 Graphs are scaled to their own peak, but never below FLOOR / the red level, so an idle disk looks idle. NO_COLOR: no colors.
@@ -19,7 +19,9 @@ BARS = " ▁▂▃▄▅▆▇█"
 FLOOR = 50.0  # MB/s
 LEVELS = {"read": (10, 20), "write": (50, 100)}  # ms: slow from, stall from
 COLS = ("disk_secs", "disk_read_mb", "disk_write_mb", "disk_read_ms", "image_write_mb")
-LATER = ("disk_write_ms", "image_read_ms", "image_write_ms")  # rows before 2026-12-19 afternoon lack them
+LATER = ("disk_write_ms", "image_read_ms", "image_write_ms",  # rows before 2026-12-19 afternoon lack them
+         "ext_read_mb", "ext_write_mb", "ext_read_ms", "ext_write_ms")  # since 2026-12-29; empty while it's unplugged
+EXT = os.environ.get("CMEM_EXT", "/mnt/ext/builds")  # the external drive: rows only while it's mounted, its space as text
 BLUE, TEAL, GREEN, YELLOW, RED = "#338ced", "#00a888", "#0aac23", "#d28e05", "#eb6263"
 
 
@@ -30,7 +32,8 @@ def paint(s, h):
 
 
 def load(path, day):
-    """[(when, secs, read MB, write MB, read ms, image MB, write ms, image read ms, image write ms)] of one day's log; rows
+    """[(when, secs, read MB, write MB, read ms, image MB, write ms, image read ms, image write ms,
+    external: read MB, write MB, read ms, write ms)] of one day's log; rows
     without disk figures left out, None for a figure an older row lacks."""
     try:
         lines = open(path, errors="replace").read().split("\n")
@@ -106,6 +109,9 @@ def main(logdir, image=""):
     ms = lambda v: f"{v:.1f}" if v < 9.95 else f"{v:.0f}"
     # Grouped by place, then read/write, so the words line up (Eli, 2026-12-21): drive read, drive write, diagram read...
     rows = [("read", "drive", 4), ("write", "drive", 6), ("read", image, 7), ("write", image, 8)]
+    ext = os.path.ismount(EXT)
+    if ext:
+        rows += [("read", "ext.", 11), ("write", "ext.", 12)]
     for kind, where, i in rows:
         # the worst sample of each cell: an average would hide a short stall
         vals = [max((r[i] for r in c if r[i] is not None), default=None) for c in cells]
@@ -117,6 +123,10 @@ def main(logdir, image=""):
         pworst = level(peak, kind)
         worst = paint(f"({ms(peak)})", pworst[1]) if pworst[0] != "good" else f"({ms(peak)})"
         print(f"  {where + ' ' + kind:13} {g} {ms(last[i]):>4} ms {paint(word, color)}{' ' * (5 - len(word))} {worst}")
+    if ext:
+        v = os.statvfs(EXT)
+        now_ = "no figures yet" if last[9] is None else f"writes {last[10] / last[1]:.0f}, reads {last[9] / last[1]:.0f} MB/s"
+        print(f"  {'ext. drive':13} {now_}; {v.f_bavail * v.f_frsize / 2**30:.0f} GB free")
     if today:
         first, total, img = today[0][0], sum(r[3] for r in today), sum(r[5] for r in today)
         since = "today" if first.hour == 0 and first.minute < 5 else f"since {first:%-I:%M %p}"

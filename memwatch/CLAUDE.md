@@ -65,6 +65,7 @@ pairs within 141 columns at that size, else one under the other: laptop RAM with
 RAM; CPU | disk activity; laptop disk | disk image. `beside.py` does it; NOTE lines go under everything. Piped output is
 always one column, without color.
 
+**External drive** (2026-12-29): while `/mnt/ext/builds` (`CMEM_EXT`) is mounted, Disk activity also shows `ext. read`, `ext. write` and an `ext. drive` line with its speed and free space, as text on purpose (it won't fill up, so no pie).
 **Disk activity** (`disk-activity.py`) graphs the last 10 minutes of writes, reads and four delays (ms per read and
 per write, for the whole drive and for the diagram image alone; reads: green < 10, yellow < 20, red from 20; writes: 50 / 100,
 a guess, since programs rarely wait for writes) plus the total written today, from the disk columns of this-laptop's `sysmon` log

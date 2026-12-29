@@ -13,7 +13,7 @@ for i in range(72,-1,-1):
 for day,r in files.items(): open(f"{T}/sysmon-{day}.tsv","w").write("time\tdisk_secs\tdisk_read_mb\tdisk_write_mb\tdisk_read_ms\timage_write_mb\tdisk_write_ms\timage_read_ms\timage_write_ms\n"+"\n".join(r)+"\n")
 P
 }
-export NO_COLOR=1
+export NO_COLOR=1 CMEM_EXT=/none
 fake 35 2; o=$(./disk-activity.py "$T" diagram)
 has "stall is named" "drive read .* 35 ms STALL" "$o"; has "write delay has its own levels" "drive write .* 105 ms STALL" "$o"
 has "image delay apart" "diagram read .* 35 ms STALL" "$o"; ok "grouped by place: drive read, drive write, diagram read, diagram write" "$(./disk-activity.py "$T" diagram | grep -oE '(drive|diagram) (read|write)' | paste -sd,)" "drive read,drive write,diagram read,diagram write"
@@ -21,6 +21,11 @@ has "image write delay" "diagram write .* 4.0 ms good" "$o"; has "write rate" "4
 ok "stall only at the right end" "$(grep 'drive read' <<< "$o" | grep -oE '▁+█+' | sed 's/▁//g' | wc -m)" "$([ 1 ] && echo 4)"
 fake 12 2; o=$(./disk-activity.py "$T"); has "slow" "12 ms slow" "$o"; ok "no image, no image rows" "$(grep -c 'ms ' <<< "$o")" 2
 cut -f1-6 "$T/sysmon-$(date +%F).tsv" > "$T/x" && mv "$T/x" "$T/sysmon-$(date +%F).tsv"; has "older rows still count" "drive read .* 12 ms slow" "$(./disk-activity.py "$T" diagram 2>&1)"
+# The external drive (2026-12-29): rows only while it is mounted; "/" stands in for its mount point.
+fake 1 2; f="$T/sysmon-$(date +%F).tsv"; sed -i '1s/$/\text_read_mb\text_write_mb\text_read_ms\text_write_ms/; 2,$s/$/\t50\t300\t0.4\t2.5/' "$f"
+o=$(CMEM_EXT=/ ./disk-activity.py "$T" diagram); has "external delays" "ext. write .* 2.5 ms good" "$o"; has "external speed and space as text" "ext. drive .*writes 30, reads 5 MB/s; [0-9]* GB free" "$o"
+ok "external unplugged: no rows" "$(CMEM_EXT=/none ./disk-activity.py "$T" diagram | grep -c 'ext\.')" 0
+fake 1 2; has "external just plugged in: said" "ext. drive .*no figures yet" "$(CMEM_EXT=/ ./disk-activity.py "$T" diagram)"
 fake 1 300; has "stale log is said" "no recent figures" "$(./disk-activity.py "$T")"
 has "no log" "no recent figures" "$(./disk-activity.py "$T/none")"
 fake 35 2; ok "red in color" "$(NO_COLOR= ./disk-activity.py "$T" | grep -c '38;2;235;98;99')" 2
@@ -56,18 +61,18 @@ ok "fit: top kept" "$(./fit-frame.py 41 <<< "$tall" | head -1)" "top"
 ok "fit: warnings kept" "$(./fit-frame.py 41 <<< "$tall" | tail -2 | paste -sd,)" "NOTE: a,  WARNING: b"
 has "fit: says what was cut" "lines below cut to fit" "$(./fit-frame.py 41 <<< "$tall")"
 ok "fit: short frame untouched" "$(printf 'a\nb\n' | ./fit-frame.py 41 | paste -sd,)" "a,b"
-ok "worst case fits 141x41 (all warnings)" "$(COLUMNS=141 CMEM_TTY=1 CMEM_MEMINFO=$(mem 1500002) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | ./fit-frame.py 41 | wc -l | awk '{print ($1<=40)}')" 1
+ok "worst case fits 141x41 (all warnings, external drive in)" "$(CMEM_EXT=/ COLUMNS=141 CMEM_TTY=1 CMEM_MEMINFO=$(mem 1500002) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | ./fit-frame.py 41 | wc -l | awk '{print ($1<=40)}')" 1
 printf '199.99 199.99 199.99 9/999 99999\n' > "$T/loadavg"
-ok "load in the hundreds keeps 141x41 side by side (no cut)" "$(COLUMNS=141 CMEM_TTY=1 CMEM_LOADAVG="$T/loadavg" CMEM_MEMINFO=$(mem 1500003) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | wc -l | awk '{print ($1<=41)}')" 1
+ok "load in the hundreds keeps 141x41 side by side (no cut)" "$(CMEM_EXT=/ COLUMNS=141 CMEM_TTY=1 CMEM_LOADAVG="$T/loadavg" CMEM_MEMINFO=$(mem 1500003) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | wc -l | awk '{print ($1<=41)}')" 1
 # 2026-12-23: that passed only while the real log's delays were short; a load over 100 beside a 3-digit "(838)" made 142 columns.
-fake 1234 2; o=$(COLUMNS=141 CMEM_TTY=1 CMEM_LOADAVG="$T/loadavg" CMEM_SYSMON_LOGS="$T" ./cmem.sh 2>&1)
+fake 1234 2; o=$(CMEM_EXT=/ COLUMNS=141 CMEM_TTY=1 CMEM_LOADAVG="$T/loadavg" CMEM_SYSMON_LOGS="$T" ./cmem.sh 2>&1)
 ok "141 columns: load in the hundreds beside 4-digit delays" "$(grep -cE 'CPU \(.*Disk activity' <<< "$o")" 1
 has "a load of 100 or more has no decimals" "load 200 200 200" "$o"
 # One pie size (2026-12-21): a 2-row block and a 9-row block both get a 20-wide, 10-row pie.
 pw() { NO_COLOR= COLUMNS=200 python3 ./pie.py 1:1 1:2 | sed 's/\x1b\[[0-9;]*m//g' | python3 -c "import sys; L=sys.stdin.read().split(chr(10))[1:]; print(len([l for l in L if l[:20].strip()]), max(len(l[:20].rstrip()) for l in L))"; }
 ok "pie size: short block" "$(printf 'h\n@@1;a\n@@2;b\n' | pw)" "10 20"
 ok "pie size: tall block" "$(printf 'h\n@@1;a\n@@2;b\nc\nd\ne\nf\ng\nh\ni\n' | pw)" "10 20"
-ok "141 columns: everything side by side" "$(COLUMNS=141 CMEM_TTY=1 ./cmem.sh 2>&1 | grep -cE 'Laptop RAM:.*Claude containers|CPU \(.*Disk activity|Laptop disk.*Disk image')" 3
+ok "141 columns: everything side by side" "$(CMEM_EXT=/ COLUMNS=141 CMEM_TTY=1 ./cmem.sh 2>&1 | grep -cE 'Laptop RAM:.*Claude containers|CPU \(.*Disk activity|Laptop disk.*Disk image')" 3
 ok "a warning replaces the note" "$(grep -c 'could become' "$T/waiting")" 0
 ok "warning is red" "$(grep -c $'\e\\[1;38;2;255;85;85mWARNING' "$T/color")" 1
 ok "no shell errors" "$(cat "$T"/{could,waiting,out,fine,cont,color} | grep -c 'cmem.sh: line')" 0
