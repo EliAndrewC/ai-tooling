@@ -50,10 +50,14 @@
 # Format is HOST:CONTAINER (space-separated for multiples):
 #
 #   <!-- container-ports: 8080:8080 8091:8090 -->
-#   <!-- container-mounts: ..:/host-l7r-repo -->
+#   <!-- container-mounts: ..:/host-l7r-repo /mnt/ext:/ext:rslave -->
 #   <!-- container-workdir: /gm-assistant -->
 #   <!-- container-apt: libmagic1 antiword libcairo2 -->
 #   <!-- container-setup: container-scripts/setup-dev-env.sh -->
+#
+# A mount ending in :rslave also shows what the host mounts or unmounts INSIDE that folder later, in the running
+# container. For a drive that can be unplugged, declare the folder ABOVE its mount point: with the mount point itself, the
+# container keeps the dead mount and never sees the drive return (tested 2026-12-28).
 #
 # container-apt (optional) lists apt packages installed as root on a FRESH
 # launch, on top of the baseline the script always installs (see "Audio").
@@ -724,7 +728,7 @@ note_missing_host_scripts() {
   # was missing at launch): whatever is written there lives in the container and is lost with it.
   local m dst
   while IFS= read -r m; do
-    dst="${m#*:}"
+    dst="${m#*:}"; dst="${dst%:rslave}"
     [ -n "$m" ] && ! grep -qxF -- "$dst" <<<"${mounts// /$'\n'}" || continue
     echo ">> WARNING: '$NAME' does not have the declared mount ${m%%:*} -> $dst; files written there live only"
     echo "   in the container. Make sure ${m%%:*} exists (relative to the repo), copy what's worth keeping into it,"
@@ -1095,7 +1099,8 @@ mount_markers() {
 while IFS= read -r m; do
   [ -n "$m" ] || continue
   host_raw="${m%%:*}"
-  container_path="${m#*:}"
+  container_path="${m#*:}"; opts=z
+  case "$container_path" in *:rslave) container_path="${container_path%:rslave}"; opts=rslave,z ;; esac
   host="$(resolve_host_path "$host_raw")"
   if [ ! -e "$host" ]; then
     echo ">> warning: mount source '$host_raw' -> '$host' does not exist; skipping." >&2
@@ -1111,7 +1116,7 @@ while IFS= read -r m; do
     echo "   expected ${container_path} content; skipping that mount." >&2
     continue
   fi
-  RUN_ARGS+=( --volume "${host}:${container_path}:z" )
+  RUN_ARGS+=( --volume "${host}:${container_path}:${opts}" )
   echo ">> mount: ${host} -> ${container_path}"
 done < <(read_directive container-mounts)
 

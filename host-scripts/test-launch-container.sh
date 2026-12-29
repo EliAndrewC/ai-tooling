@@ -71,6 +71,20 @@ check "attach: all declared mounts present -> no warning" '! grep -q "declared m
 newrepo nosrc; printf '<!-- container-mounts: .cache-x:/c/x -->\n' >> "$T/nosrc/CLAUDE.md"; launch nosrc
 check "launch: a missing mount source is skipped and the fix printed" '! vols nosrc | grep -q ":/c/x" && grep -q "mkdir -p .$T/nosrc/.cache-x" <<<"$OUT"'
 
+# --- :rslave: a drive the host mounts later shows up in the running container
+newrepo slave; mkdir -p "$T/slave/ext" "$T/slave/plainmnt"; printf '<!-- container-mounts: ext:/ext:rslave plainmnt:/plain -->\n' >> "$T/slave/CLAUDE.md"; launch slave
+check "rslave: passed to podman for the mount that asks for it" 'vols slave | grep -qx "$T/slave/ext:/ext:rslave,z"'
+check "rslave: another mount stays as it was" 'vols slave | grep -qx "$T/slave/plainmnt:/plain:z"'
+snote() ( # like note(), for a repo declaring ext:/ext:rslave
+  printf '<!-- container-mounts: ext:/ext:rslave -->\n' > "$T/decl.md"
+  podman() { case "$*" in *Mounts*) echo "$1 $MOUNTS" ;; *) echo /w ;; esac; }
+  MOUNTS="$1"; CLAUDE_MD="$T/decl.md"; NAME=claude-x; WORKDIR=/w; REPO_ROOT="$T"
+  eval "$(sed -n '/^read_directive() {/,/^}/p; /^note_missing_host_scripts() {/,/^}/p' "$HERE/launch-container.sh")"
+  note_missing_host_scripts
+)
+check "rslave: attach sees that the container has the mount" '! grep -q "declared mount" <<<"$(snote "/host-scripts /ext")"'
+check "rslave: attach names it when it lacks it" 'grep -q "declared mount ext -> /ext;" <<<"$(snote "/host-scripts")"'
+
 # --- no .volume-overrides/: nothing extra, no override line
 newrepo plain
 launch plain
