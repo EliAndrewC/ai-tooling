@@ -84,10 +84,13 @@ ok "warning is red" "$(grep -c $'\e\\[1;38;2;255;85;85mWARNING' "$T/color")" 1
 ok "no shell errors" "$(cat "$T"/{could,waiting,out,fine,cont,color} | grep -c 'cmem.sh: line')" 0
 # One Python process a run (render.py, 2026-12-21; it was seven, ~0.7 of 2.1 CPU-seconds), its job folder removed after.
 mkdir -p "$T/shim"; printf '#!/bin/sh\necho x >> "%s/pystarts"\nexec /usr/bin/python3 "$@"\n' "$T" > "$T/shim/python3"; chmod +x "$T/shim/python3"
-rm -f "$T/pystarts"; jobs0=$(ls -d "${XDG_RUNTIME_DIR:-/tmp}"/cmem.* 2>/dev/null | wc -l)
+# The run's own folder, by name: counting all of them failed when Eli's `cmem --watch` ran beside the test (2026-12-29).
+printf '#!/bin/sh\nd=$(/usr/bin/mktemp "$@") || exit 1\necho "$d" | tee -a "%s/made"\n' "$T" > "$T/shim/mktemp"; chmod +x "$T/shim/mktemp"
+rm -f "$T/pystarts" "$T/made"
 PATH="$T/shim:$PATH" NO_COLOR= COLUMNS=141 CMEM_TTY=1 ./cmem.sh > "$T/one" 2>&1
 ok "one python start a run" "$(wc -l < "$T/pystarts")" 1
-ok "job folder removed" "$(ls -d "${XDG_RUNTIME_DIR:-/tmp}"/cmem.* 2>/dev/null | wc -l)" "$jobs0"
+has "job folder made" "/cmem\\." "$(cat "$T/made")"; ok "job folder removed" "$(while read -r d; do [ -e "$d" ] && echo "$d"; done < "$T/made")" ""
+rm "$T/shim/mktemp"
 has "pies still drawn" "●" "$(cat "$T/one")"
 has "disk graphs still drawn" "drive read" "$(cat "$T/one")"
 ok "CMEM_FIT_ROWS fits the frame (what --watch sets)" "$(COLUMNS=141 CMEM_TTY=1 CMEM_FIT_ROWS=20 CMEM_MEMINFO=$(mem 1500004) CMEM_DESK_STALL=8.2 CMEM_CONT_STALL=22 ./cmem.sh 2>&1 | wc -l | awk '{print ($1<=20)}')" 1
@@ -103,4 +106,10 @@ ok "cached names: same container lines" "$(grep -cE '^    [a-z]' "$T/n2")" "$(gr
 sed -i '1s/^[0-9a-f]/0/' "$T/names.tsv"  # a container the cache doesn't know: asks podman again
 PATH="$T/shim:$PATH" CMEM_NAMES_CACHE="$T/names.tsv" ./cmem.sh > "$T/n3" 2>&1
 ok "an unknown id asks podman again" "$(wc -l < "$T/podmans")" 2
+# A container podman doesn't list (a hung start, 2026-12-29; here podman's first line is hidden): asked every 2 minutes, not every refresh.
+printf '#!/bin/sh\necho x >> "%s/podmans"\n/usr/bin/podman "$@" | tail -n +2\n' "$T" > "$T/shim/podman"; rm -f "$T/podmans" "$T/names.tsv"
+un() { PATH="$T/shim:$PATH" CMEM_NAMES_CACHE="$T/names.tsv" ./cmem.sh > "$T/u" 2>&1; }
+un; un; ok "a container unknown to podman: asked once" "$(wc -l < "$T/podmans")" 1
+has "shown by its short id" "^    [0-9a-f]\{12\} " "$(cat "$T/u")"
+touch -d '5 minutes ago' "$T/names.tsv"; un; ok "asked again after 2 minutes" "$(wc -l < "$T/podmans")" 2
 exit $bad

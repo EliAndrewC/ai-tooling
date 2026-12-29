@@ -87,11 +87,19 @@ host_avail=$(( $(awk '$1=="MemAvailable:"{print $2}' "$MEMINFO") * 1024 ))
 host_total=$(( $(awk '$1=="MemTotal:"{print $2}' "$MEMINFO") * 1024 ))
 
 # Container names by id. `podman ps` cost 0.3 CPU-seconds a run (2026-12-21), so its answer is cached and asked again
-# only when a container scope's id is not in the cache (a new or recreated container).
+# only when a container scope's id is not in the cache (a new or recreated container). An id podman doesn't know either (a
+# container start that hangs, 2026-12-29) is cached as its short id for 2 minutes, else every refresh would ask again.
 declare -A NAME
 NAMES_CACHE="${CMEM_NAMES_CACHE:-$HOME/.cache/cmem/names.tsv}"
 names_fresh=1
-[ -r "$NAMES_CACHE" ] && while read -r id name; do NAME[$id]=$name; done < "$NAMES_CACHE"
+names_age=""
+[ -r "$NAMES_CACHE" ] && while read -r id name; do
+  if [ "$name" = "${id:0:12}" ]; then
+    [ -n "$names_age" ] || names_age=$((EPOCHSECONDS - $(stat -c %Y "$NAMES_CACHE")))
+    [ "$names_age" -lt 120 ] || continue
+  fi
+  NAME[$id]=$name
+done < "$NAMES_CACHE"
 for d in "$SLICE"/libpod-*.scope; do
   id=${d##*/libpod-}; id=${id%.scope}
   case "$id" in conmon-*|"*") continue ;; esac
@@ -101,6 +109,10 @@ if [ -z "$names_fresh" ]; then
   NAME=()
   while read -r id name; do NAME[$id]=${name#claude-}; done \
     < <(podman ps --no-trunc --format '{{.ID}} {{.Names}}' 2>/dev/null)
+  for d in "$SLICE"/libpod-*.scope; do
+    id=${d##*/libpod-}; id=${id%.scope}
+    case "$id" in conmon-*|"*") ;; *) : "${NAME[$id]:=${id:0:12}}" ;; esac
+  done
   mkdir -p "${NAMES_CACHE%/*}" 2>/dev/null &&
     for id in "${!NAME[@]}"; do printf '%s %s\n' "$id" "${NAME[$id]}"; done > "$NAMES_CACHE.$$" 2>/dev/null &&
     mv -f "$NAMES_CACHE.$$" "$NAMES_CACHE" 2>/dev/null
