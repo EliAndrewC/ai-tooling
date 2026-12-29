@@ -22,6 +22,7 @@ case "$1" in
        dup=$(grep -A1 -x -- --volume "$FAKE_RUN_ARGS" | grep -v -x -e --volume -e -- | cut -d: -f2 | sort | uniq -d)
        [ -z "$dup" ] || { echo "Error: $dup: duplicate mount destination" >&2; exit 125; }
        echo fakeid ;;
+  exec) echo "$*" >> "${FAKE_RUN_ARGS%/*}/exec.log" ;;
   *) exit 0 ;;
 esac
 EOF
@@ -70,6 +71,18 @@ check "attach: a declared mount it has is not named" '! grep -q "declared mount 
 check "attach: all declared mounts present -> no warning" '! grep -q "declared mount" <<<"$(note "/host-scripts /up /c/x")"'
 newrepo nosrc; printf '<!-- container-mounts: .cache-x:/c/x -->\n' >> "$T/nosrc/CLAUDE.md"; launch nosrc
 check "launch: a missing mount source is skipped and the fix printed" '! vols nosrc | grep -q ":/c/x" && grep -q "mkdir -p .$T/nosrc/.cache-x" <<<"$OUT"'
+
+# --- one settings file: a host ~/.claude.json that links into ~/.claude is linked in the container too, never mounted by itself
+newrepo onefile; launch onefile
+check "settings: a plain file is mounted, and the note says what that costs" 'vols onefile | grep -q ":/home/agent/.claude.json:" && grep -q "One settings file" <<<"$OUT"'
+mv "$T/home/.claude.json" "$T/home/.claude/claude.json"; ln -s .claude/claude.json "$T/home/.claude.json"; : > "$T/exec.log"; launch onefile
+check "settings: a link into ~/.claude is not mounted, no note" '! vols onefile | grep -q ":/home/agent/.claude.json:" && ! grep -q "One settings file" <<<"$OUT"'
+check "settings: the container gets the same link" 'grep -q "ln -sfn .claude/claude.json /home/agent/.claude.json" "$T/exec.log"'
+newrepo onefileown; mkdir -m 700 "$T/onefileown/.volume-overrides"; : > "$T/exec.log"; launch onefileown
+check "settings: a project with its own keeps its own, no link" 'vols onefileown | grep -q "volume-overrides/.claude.json:/home/agent/.claude.json:" && ! grep -q "ln -sfn .claude/" "$T/exec.log"'
+rm "$T/home/.claude.json"; mv "$T/home/.claude/claude.json" "$T/home/outside.json"; ln -s outside.json "$T/home/.claude.json"; launch onefile
+check "settings: a link to anywhere else is mounted as before" 'vols onefile | grep -q ":/home/agent/.claude.json:"'
+rm "$T/home/.claude.json"; mv "$T/home/outside.json" "$T/home/.claude.json"
 
 # --- :rslave: a drive the host mounts later shows up in the running container
 newrepo slave; mkdir -p "$T/slave/ext" "$T/slave/plainmnt"; printf '<!-- container-mounts: ext:/ext:rslave plainmnt:/plain -->\n' >> "$T/slave/CLAUDE.md"; launch slave

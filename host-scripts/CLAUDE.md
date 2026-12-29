@@ -92,6 +92,16 @@ launcher-made containers, including stop and start of two together. **2026-11-28
 (`--dangerously-skip-permissions`) session in an another-account container and an auto-mode host session
 on the host's account, several messages each way, none held. Not tested: a real reboot.
 
+## One settings file (`~/.claude.json`, 2026-12-29)
+
+Claude Code replaces `~/.claude.json` by a rename. A single-file mount can't follow that: the container keeps the old, deleted
+file (`grep deleted /proc/self/mountinfo`), changes stop passing either way, and the container's are lost with it.
+Fix, once per host: `one-settings-file.sh` moves it to `~/.claude/claude.json` (inside the folder that is mounted whole) and leaves
+a link; `launch-container` then makes the same link in each NEW container instead of a mount. Claude Code writes through
+the link and keeps it (tested on 2.1.358, both ways, with a restart). Your own scripts that replace the file must resolve the link first.
+Containers made before keep their mount until remade; a stop and start picks up the host's current file. Projects with their
+own `.volume-overrides/.claude.json` still mount that one file: nothing on the host rewrites it.
+
 ## Per-project Claude account: `.volume-overrides/`
 
 A project folder with a `.volume-overrides/` folder runs its container as its own Claude account

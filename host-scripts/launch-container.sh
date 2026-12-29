@@ -933,7 +933,15 @@ fi
 if [ "$MOUNT_CLAUDE" -eq 1 ]; then
   mkdir -p "$CLAUDE_SRC/.claude"
   [ -e "$CLAUDE_SRC/.claude.json" ] || echo '{}' > "$CLAUDE_SRC/.claude.json"
-  RUN_ARGS+=( --volume "$CLAUDE_SRC/.claude.json:/home/agent/.claude.json:z" )
+  # Claude Code replaces .claude.json by a rename, which a single-file mount can't follow: the container keeps the old,
+  # deleted file, and from then on changes on either side never reach the other (2026-12-29). So when the host's file is a
+  # link to one inside ~/.claude (CLAUDE.md, "One settings file"), the container gets the same link and no mount of its own.
+  CJ_LINK="$(realpath --relative-to="$(realpath "$CLAUDE_SRC/.claude")" "$CLAUDE_SRC/.claude.json")"
+  if [ ! -L "$CLAUDE_SRC/.claude.json" ] || [[ "$CJ_LINK" == ../* ]]; then
+    CJ_LINK=""
+    RUN_ARGS+=( --volume "$CLAUDE_SRC/.claude.json:/home/agent/.claude.json:z" )
+    echo ">> note: ~/.claude.json is mounted as a single file, so it stops following the host's once that is rewritten. Fix: see 'One settings file' in host-scripts/CLAUDE.md."
+  fi
   RUN_ARGS+=( --volume "$CLAUDE_SRC/.claude:/home/agent/.claude:z" )
   # Session messaging (2026-11-26): Claude Code sessions find each other through the registry
   # (~/.claude/sessions/<pid>.json) and talk over Unix sockets in $XDG_RUNTIME_DIR/cc-socks, so a
@@ -1048,6 +1056,7 @@ PY
     RUN_ARGS=( "${kept[@]}" )
     RUN_ARGS+=( --volume "${src}:/home/agent/${rel}:z" )
     applied+=( "$rel" )
+    [ "$rel" != .claude.json ] || CJ_LINK=""   # this project has its own
   done
   while IFS= read -r f; do
     case " ${OVERRIDE_ALLOW[*]} " in
@@ -1153,6 +1162,8 @@ fi
 # Teardown is explicit: --fresh or `podman rm -f`.
 echo ">> starting '$NAME' detached (workdir $WORKDIR) from $IMAGE"
 podman run "${RUN_ARGS[@]}" "$IMAGE" sleep infinity >/dev/null
+[ -z "${CJ_LINK:-}" ] || podman exec "$NAME" ln -sfn ".claude/$CJ_LINK" /home/agent/.claude.json \
+  || echo ">> warning: could not link ~/.claude.json inside '$NAME'; Claude will start there as if new." >&2
 peer_after_start "${PEER_SOCKS:-}"
 
 # Podman makes the missing parent folders of a mount as root: a mount at ~/.config/x left all of ~/.config
