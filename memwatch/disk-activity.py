@@ -56,6 +56,20 @@ def load(path, day):
     return out
 
 
+def limited(path=os.environ.get("CMEM_IOMAX", f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/claude.slice/io.max")):
+    """Is the containers' write limit on (~/this-laptop: write-limit)? It covers the laptop's drive only, never the external one."""
+    try:
+        return any(w.startswith("wbps=") and w != "wbps=max" for w in open(path).read().split())
+    except OSError:
+        return False
+
+
+def held(r):
+    """An image write that waited while the drive itself was quick: with the limit on, the limit holds it (Eli, 2026-12-29).
+    26-29 Dec, image writes over 100 ms: 41% look like this with the limit on, 7% with it off."""
+    return r[8] is not None and r[6] is not None and r[8] >= LEVELS["write"][0] and r[6] < r[8] / 4
+
+
 def level(ms, kind):
     slow, stall = LEVELS[kind]
     return ("good", GREEN) if ms < slow else ("slow", YELLOW) if ms < stall else ("STALL", RED)
@@ -105,7 +119,9 @@ def main(logdir, image=""):
         a, b = graph(vals, max(peak, FLOOR), lambda v: color)
         print(f"  {'':13} {a}  peak {peak:.0f} MB/s")
         print(f"  {name:13} {b} {last[i] / last[1]:4.0f} MB/s")
-    print("  delay per read or write, ms; worst of the 10 min in ( )")
+    lim = bool(image) and limited()
+    blue = lim and any(held(r) for c in cells for r in c)
+    print("  delay in ms, worst in ( ); blue: held by the write limit" if blue else "  delay per read or write, ms; worst of the 10 min in ( )")
     ms = lambda v: f"{v:.1f}" if v < 9.95 else f"{v:.0f}"
     # Grouped by place, then read/write, so the words line up (Eli, 2026-12-21): drive read, drive write, diagram read...
     rows = [("read", "drive", 4), ("write", "drive", 6), ("read", image, 7), ("write", image, 8)]
@@ -118,9 +134,11 @@ def main(logdir, image=""):
         if not where or last[i] is None or all(v is None for v in vals):
             continue
         peak = max(v for v in vals if v is not None)
-        g = graph(vals, max(peak, LEVELS[kind][1]), lambda v: level(v, kind)[1], 1)[0]
-        word, color = level(last[i], kind)
-        pworst = level(peak, kind)
+        by_limit = {r[8] for c in cells for r in c if held(r)} if lim and i == 8 else set()
+        lev = lambda v: ("limit", BLUE) if v in by_limit else level(v, kind)
+        g = graph(vals, max(peak, LEVELS[kind][1]), lambda v: lev(v)[1], 1)[0]
+        word, color = lev(last[i])
+        pworst = lev(peak)
         worst = paint(f"({ms(peak)})", pworst[1]) if pworst[0] != "good" else f"({ms(peak)})"
         print(f"  {where + ' ' + kind:13} {g} {ms(last[i]):>4} ms {paint(word, color)}{' ' * (5 - len(word))} {worst}")
     if ext:

@@ -26,6 +26,12 @@ fake 1 2; f="$T/sysmon-$(date +%F).tsv"; sed -i '1s/$/\text_read_mb\text_write_m
 o=$(CMEM_EXT=/ ./disk-activity.py "$T" diagram); has "external delays" "ext. write .* 2.5 ms good" "$o"; has "external speed and space as text" "ext. drive .*writes 30, reads 5 MB/s; [0-9]* GB free" "$o"
 ok "external unplugged: no rows" "$(CMEM_EXT=/none ./disk-activity.py "$T" diagram | grep -c 'ext\.')" 0
 fake 1 2; has "external just plugged in: said" "ext. drive .*no figures yet" "$(CMEM_EXT=/ ./disk-activity.py "$T" diagram)"
+# The write limit (2026-12-29): an image write far slower than the drive's own is held by it, only while the limit is on.
+echo '259:0 rbps=max wbps=60000000 riops=max wiops=max' > "$T/on"; echo '259:0 rbps=max wbps=max riops=max wiops=max' > "$T/off"
+slowimg() { fake 1 2; for g in "$T"/sysmon-*.tsv; do awk -F'\t' -v OFS='\t' -v d="$1" 'FNR>1{$7=d;$9=513}1' "$g" > "$T/x" && mv "$T/x" "$g"; done; }
+slowimg 0.3; o=$(CMEM_IOMAX="$T/on" ./disk-activity.py "$T" diagram); has "held by the limit" "diagram write .* 513 ms limit" "$o"; has "limit explained" "blue: held by the write limit" "$o"
+o=$(CMEM_IOMAX="$T/off" ./disk-activity.py "$T" diagram); has "limit off: a stall" "diagram write .* 513 ms STALL" "$o"; ok "limit off: not explained" "$(grep -c 'write limit' <<< "$o")" 0
+slowimg 300; o=$(CMEM_IOMAX="$T/on" ./disk-activity.py "$T" diagram); has "slow drive under the limit: a stall" "diagram write .* 513 ms STALL" "$o"
 fake 1 300; has "stale log is said" "no recent figures" "$(./disk-activity.py "$T")"
 has "no log" "no recent figures" "$(./disk-activity.py "$T/none")"
 fake 35 2; ok "red in color" "$(NO_COLOR= ./disk-activity.py "$T" | grep -c '38;2;235;98;99')" 2

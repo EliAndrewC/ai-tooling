@@ -150,6 +150,7 @@ ask_after_idle() {  # ask_after_idle <more payload json> -> the icon after a pla
 [ "$(ask_after_idle ',"permission_mode":"default","agent_id":"a1"')" = ❯ ] && ok "a subagent's prompt outside bypass mode is ASK" || no "a subagent's prompt outside bypass mode is ASK" "($(titles))"
 [ "$(classify "[$(lw w1 "$LANE")]")" = ✳ ] && ok "make lane-wait alone is IDLE" || no "make lane-wait alone is IDLE"
 [ "$(classify "[$(lw w1 "scripts/gates/l7r-gate.sh lane wait")]")" = ✳ ] && ok "l7r-gate lane wait alone is IDLE" || no "l7r-gate lane wait alone is IDLE"
+[ "$(classify "[$(lw w1 "karo-gate lane wait")]")" = ✳ ] && ok "karo-gate lane wait alone is IDLE" || no "karo-gate lane wait alone is IDLE"
 [ "$(classify "[$(lw w1 "$LANE"),$(lw w2 "cargo build")]")" = ⏳ ] && ok "other work beside lane-wait keeps the hourglass" || no "other work beside lane-wait keeps the hourglass"
 [ "$(classify "[$(lw w1 "bash lane-wait.sh")]")" = ⏳ ] && ok "a script named lane-wait.sh still counts" || no "a script named lane-wait.sh still counts"
 # The ignore list in tab-title.json (2026-12-17), re-read each time; no file or a malformed one = the default

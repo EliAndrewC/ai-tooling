@@ -84,7 +84,7 @@
 # {"ignore_background_shells": [{"pattern": "<extended regex on the shell's command>", "why": "..."}],
 #  "ignore_crons": [{"pattern": "<extended regex on the cron's prompt>", "why": "..."}]}, re-read at every
 # judgment, so a new entry needs no restart (the containers share it through the ~/.claude mount). No file, or a
-# malformed one: lane-wait and `l7r-gate lane wait`. $TAB_TITLE_IGNORE_BG, when set, replaces the list (empty = count
+# malformed one: lane-wait and `karo-gate lane wait` (l7r-gate until 2026-12-29). $TAB_TITLE_IGNORE_BG, when set, replaces the list (empty = count
 # every shell; the tests use it).
 # A SHELL THAT ONLY WAITS IS PLANNED (Eli, 2026-12-22): one whose command matches the config's "waiting_background_shells"
 # (same entries; suggested: the marker comment `# tab: waiting`) counts like a pending cron: "(✳) name", or the hourglass beside real work.
@@ -124,7 +124,7 @@ stalled() {  # stalled <session pid>: takes one sample; exit 0 when every backgr
 import json, os, subprocess, sys, time
 stop_path, state_path, limit = sys.argv[1], sys.argv[2], float(sys.argv[3])
 NO = 1  # not stalled, or can't tell: the hourglass stays
-DEFAULT_IGNORE = r"(^|[^[:alnum:]_-])lane-wait([^[:alnum:]_.-]|$)|l7r-gate(\.sh)? lane wait"
+DEFAULT_IGNORE = r"(^|[^[:alnum:]_-])lane-wait([^[:alnum:]_.-]|$)|(l7r|karo)-gate(\.sh)? lane wait"
 def ignore_pattern():  # $TAB_TITLE_IGNORE_BG if set, else the config (re-read every time), else the default
     pat = os.environ.get("TAB_TITLE_IGNORE_BG")
     if pat is not None:
@@ -391,7 +391,7 @@ case "$state" in
     # A standing wake-up shell (the ignore list, e.g. make lane-wait) does not count.
     printf '%s' "$input" | python3 -c '
 import json, os, subprocess, sys
-DEFAULT_IGNORE = r"(^|[^[:alnum:]_-])lane-wait([^[:alnum:]_.-]|$)|l7r-gate(\.sh)? lane wait"
+DEFAULT_IGNORE = r"(^|[^[:alnum:]_-])lane-wait([^[:alnum:]_.-]|$)|(l7r|karo)-gate(\.sh)? lane wait"
 def ignore_pattern():  # $TAB_TITLE_IGNORE_BG if set, else the config (re-read every time), else the default
     pat = os.environ.get("TAB_TITLE_IGNORE_BG")
     if pat is not None:

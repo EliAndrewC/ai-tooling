@@ -66,6 +66,7 @@ RAM; CPU | disk activity; laptop disk | disk image. `beside.py` does it; NOTE li
 always one column, without color.
 
 **External drive** (2026-12-29): while `/mnt/ext/builds` (`CMEM_EXT`) is mounted, Disk activity also shows `ext. read`, `ext. write` and an `ext. drive` line with its speed and free space, as text on purpose (it won't fill up, so no pie).
+**Held by the write limit** (2026-12-29): while the containers' write limit is on (`io.max` of `claude.slice`, `CMEM_IOMAX`), an image write that took 50 ms or more, and over four times the drive's own average, is blue and says `limit` instead of slow/STALL: it waited for the limit, not for the drive. An estimate per sample; over 100 ms, 41% look like this with the limit on, 7% with it off.
 **Disk activity** (`disk-activity.py`) graphs the last 10 minutes of writes, reads and four delays (ms per read and
 per write, for the whole drive and for the diagram image alone; reads: green < 10, yellow < 20, red from 20; writes: 50 / 100,
 a guess, since programs rarely wait for writes) plus the total written today, from the disk columns of this-laptop's `sysmon` log
