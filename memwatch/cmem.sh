@@ -230,8 +230,10 @@ if over "$desk_stall" 5; then
   warning "laptop RAM is the bottleneck: desktop programs spent ${desk_stall}% of the last minute waiting for memory ($host_gb available)."
 elif (( host_avail < 2147483648 )); then
   warning "the laptop is nearly out of RAM: $host_gb available."
-elif [ -n "$cap" ] && (( host_avail < left )); then
-  note "laptop RAM could become the limit: $host_gb available, and the containers' cap lets them take $(gb "$left" | tr -d ' ') GB more."
+elif [ -n "$cap" ] && (( host_avail < 3221225472 && host_avail < left )); then
+  # Only once RAM is getting low (AVAILABLE is orange too). Without that it showed whenever the containers were nearly idle,
+  # their whole cap still to take, with 7.8 GB available (Eli, 2026-12-30).
+  note "laptop RAM is getting low: $host_gb available, less than the $(gb "$left" | tr -d ' ') GB the containers may still take."
 fi
 if over "$cont_stall" 10; then
   warning "the containers are short of RAM: they spent ${cont_stall}% of the last minute waiting for memory."

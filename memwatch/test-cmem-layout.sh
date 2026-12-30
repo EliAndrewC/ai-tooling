@@ -42,21 +42,22 @@ ok "color codes have no width" "$(COLUMNS=7 ./beside.py $'\e[31mab\e[0m' xy | wc
 # Notes and warnings, through cmem itself with made-up RAM figures (needs the containers' slice, so a real host).
 mem() { sed -E "s/^(MemAvailable: +)[0-9]+/\1$1/" /proc/meminfo > "$T/meminfo$1"; echo "$T/meminfo$1"; }
 run() { CMEM_MEMINFO=$(mem "$1") CMEM_DESK_STALL=$2 CMEM_CONT_STALL=$3 ./cmem.sh > "$T/$4" 2>&1; }
-# "could": available must sit between the 2 GB warning and what the cap still lets the containers take, which moves with
+# "could": available must sit between the 2 GB warning and the lower of 3 GB and what the cap still lets the containers take, which moves with
 # their use (2026-12-21: a fixed 4 GB failed while they were near the cap). Middle of that range, in kB; none = skip.
 . ./memlib.sh; SL="${MEMWATCH_SLICE:-/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/claude.slice/claude-containers.slice}"
 CAPB=0; for f in memory.max memory.high; do v=$(cat "$SL/$f" 2>/dev/null); [[ "$v" =~ ^[0-9]+$ ]] && { CAPB=$v; break; }; done  # as cmem
-LEFTK=$(( ( CAPB - $(inuse "$SL") ) / 1024 )); COULD=$(( (2097152 + LEFTK) / 2 ))
-run $COULD 0 0 could & run 6000000 8.2 0 waiting & run 1500000 0 0 out & run 15000000 0 0 fine & run 15000000 0 22 cont &
+LEFTK=$(( ( CAPB - $(inuse "$SL") ) / 1024 )); COULD=$(( (2097152 + (LEFTK < 3145728 ? LEFTK : 3145728)) / 2 ))
+run $COULD 0 0 could & run 6000000 8.2 0 waiting & run 1500000 0 0 out & run 15000000 0 0 fine & run 3250000 0 0 idle & run 15000000 0 22 cont &
 NO_COLOR= CMEM_TTY=1 COLUMNS=141 CMEM_MEMINFO=$(mem 1500001) CMEM_DESK_STALL=0 CMEM_CONT_STALL=0 ./cmem.sh > "$T/color" 2>&1 & wait
 if (( LEFTK > 2097152 + 262144 )); then
-  has "RAM could become the limit: a note" "NOTE: laptop RAM could become the limit" "$(cat "$T/could")"
+  has "RAM getting low: a note" "NOTE: laptop RAM is getting low" "$(cat "$T/could")"
 else
-  echo "SKIP RAM could become the limit: the containers have only $((LEFTK / 1024)) MB left under their cap (needs over 2.25 GB)"
+  echo "SKIP RAM getting low: the containers have only $((LEFTK / 1024)) MB left under their cap (needs over 2.25 GB)"
 fi
 has "desktop waits for RAM: a warning" "WARNING: laptop RAM is the bottleneck" "$(cat "$T/waiting")"
 has "nearly out of RAM: a warning" "WARNING: the laptop is nearly out" "$(cat "$T/out")"
 has "containers wait for RAM: a warning" "WARNING: the containers are short" "$(cat "$T/cont")"
+ok "over 3 GB available: nothing said, however much the cap still allows" "$(grep -cE '(NOTE|WARNING): .*laptop' "$T/idle")" 0
 ok "plenty of RAM: nothing said" "$(grep -cE '(NOTE|WARNING).*RAM' "$T/fine")" 0
 # 2026-12-21: a fixed 12-wide name column ran a 13-letter name into its "(0.4 GB"; only bites while such a container runs.
 ok "container name never runs into its (" "$(grep -cE '^ +[a-z][a-z0-9_.-]*\([0-9.]+ GB' "$T/fine")" 0

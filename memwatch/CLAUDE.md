@@ -75,7 +75,7 @@ read delay is what shows a bottleneck. "drive" is everything, the image included
 alone, so its share shows as "desktop + apps" waiting for disk. "diagram" slow with "drive" fast = the image's own queue. Test both: `./test-cmem-layout.sh`.
 
 **Notes and warnings (Eli, 2026-12-19):** orange NOTE = could become a problem, red WARNING = is one now, warnings first. Don't
-call a possible limit the limit. RAM: NOTE when the laptop has less available than the containers' cap lets them take;
+call a possible limit the limit. RAM: NOTE under 3 GB available when that is also less than the containers' cap lets them take (Eli, 2026-12-30: without the 3 GB it showed at 7.8 GB, with the containers idle);
 WARNING when desktop programs waited for memory 5%+ of the last minute, the laptop has under 2 GB available, or the
 containers waited 10%+. Disks: NOTE under 10% free, WARNING under 5%. The figures themselves turn orange/red too: laptop
 AVAILABLE (3 / 2 GB), containers' AVAILABLE at memwatch's warning, "desktop + apps" waiting (10 / 25%), read delay (10 / 20 ms).
