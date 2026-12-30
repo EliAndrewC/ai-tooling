@@ -35,7 +35,7 @@ Hooks (wired in ~/.claude/settings.json):
   statusline                 statusLine.command
   hook post                  PostToolUse: the soft-cap wind-down; the per-goal notes, warning and cap notice
   hook pre                   PreToolUse: at soft cap + 5, or a per-goal cap, refuse new work; allow reading, git,
-                             the stop-work step, this tool
+                             the stop-work step, filing tasks and features, this tool
   hook end                   SessionEnd: forget the session (budget, warned, reading)
 
 State: ~/.claude/usage-cap/ (USAGE_CAP_DIR overrides; USAGE_CAP_CLAUDE_JSON and USAGE_CAP_CREDENTIALS override ~/.claude.json
@@ -87,8 +87,15 @@ ALLOWED_BASH = re.compile(
     r"(?:git|cat|ls|head|tail|wc|grep|rg|find|stat|date|echo|printf|pwd|true|"
     r"sed\s+-n|\S*sync-with-main\.sh|python3\s+\S*usage_cap\.py|\S*usage_cap\.py|"
     # recording a check that was already running when the cap hit (a verdict is work done, not new work)
-    r"make\s+(?:-C\s+\S+\s+)?claims-(?:checked|triaged|report)|make\s+(?:-C\s+\S+\s+)?record-checked)\b"
+    r"make\s+(?:-C\s+\S+\s+)?claims-(?:checked|triaged|report)|make\s+(?:-C\s+\S+\s+)?record-checked|"
+    # paperwork: a task or feature filed, put on Eli's list, or sent to staging; the word that a stop hook asks for. Each is
+    # a script and spends next to nothing (Eli, 2026-12-30: a feature he had asked for could not be filed at the hard stop).
+    # None of them starts a builder or an agent.
+    r"cd|export|make\s+(?:-s\s+|-C\s+\S+\s+)*(?:file-staged|claim|task-add|designate|open-features|stop-pass|owe|owed|owed-done))"
+    r"(?![\w-])"
 )
+# At the cap a Write or Edit passes into a project's own task and feature files, for the same reason.
+PAPERWORK = re.compile(r"/specs/(?!.*\.\.).+\.md$")
 # At the cap a Write or Edit passes only into a scratch path: the reply file a recording command reads.
 SCRATCH_PREFIXES = ("/tmp/",)
 
@@ -740,6 +747,10 @@ def hook_post(payload):
 
 
 def _bash_allowed(command):
+    # What stands in quotes is words, not commands (a task's title holds `;` and `>`), but where the shell would run it.
+    command = re.sub(r"'[^']*'|\"(?:[^\"\\\\$`]|\\\\.|\$(?!\())*\"", "Q", command)
+    if re.search(r"`|\$\(|<\(", command):
+        return False
     # A redirect into a file, or find's -exec / -delete, turns a look into a write.
     if ">" in re.sub(r"\d?>&\d|\d?>\s*/dev/null", "", command) or re.search(r"\s-(?:exec|delete)\b", command):
         return False
@@ -769,14 +780,18 @@ def hook_pre(payload):
     if tool == "Bash":
         if _bash_allowed(tool_input.get("command") or ""):
             return
-    elif tool in ("Write", "Edit") and str(tool_input.get("file_path") or "").startswith(SCRATCH_PREFIXES):
+    elif tool in ("Write", "Edit") and (
+        str(tool_input.get("file_path") or "").startswith(SCRATCH_PREFIXES)
+        or PAPERWORK.search(str(tool_input.get("file_path") or ""))
+    ):
         return
     elif tool not in BLOCKED_TOOLS:
         return
     if over_soft:
         reason = (
             f"Weekly soft cap backstop: 7-day usage {_fmt_pct(live)} >= soft cap {soft:g}% + {BACKSTOP:g}. New work is "
-            "refused; allowed are reading, git (commit, push to a branch), writes under /tmp, and usage_cap.py. Make "
+            "refused; allowed are reading, git (commit, push to a branch), writes under /tmp, filing what Eli asked for "
+            "(files under specs/, make claim, task-add, designate, file-staged, stop-pass) and usage_cap.py. Make "
             "sure the work is committed and pushed, say where you stopped, and stop. Only Eli lifts this, by raising the "
             "cap: python3 ~/.claude/hooks/usage_cap.py cap <N>."
         )

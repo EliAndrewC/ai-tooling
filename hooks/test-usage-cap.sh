@@ -131,6 +131,16 @@ check "backstop: alex at 55 (50+5) refused" '"deny"' "$(sread jm alex 55 >/dev/n
 check "backstop reason names the raise" 'Only Eli lifts this, by raising the cap' "$(pre Edit "" jm)"
 check "backstop: git push passes" '^$' "$(pre Bash "git push -u origin wip/x" jm)"
 check "backstop: reading passes" '^$' "$(pre Read "" jm)"
+# Paperwork passes at the hard stop (Eli, 2026-12-30); what starts work, and what hides a command in one, does not.
+for c in "make file-staged COMMITTED=1" "make -C /karo/.worktrees/coordinator -s file-staged COMMITTED=1" "make -s claim SLUG=a-b" "make task-add TITLE='a; b > c | d && e' TYPE=\\\"Rule text\\\"" "make -s designate ADD=S1" "make stop-pass RULE=unfiled WHY='the cap; waits'"; do
+  check "backstop: paperwork passes: ${c:0:40}" '^$' "$(pre Bash "$c" jm)"
+done
+for c in "make pool-start TASKS=S1" "make quiet-job SCRIPT=/tmp/x" "make claimed" "make task-add TITLE=x; make done" "make task-add TITLE=\$(rm x)" "make task-add TITLE=\\\"\$(rm x)\\\"" "make task-add TITLE=x > /etc/y" "gitx push" "make task-add-all"; do
+  check "backstop: work refused: ${c:0:40}" '"deny"' "$(pre Bash "$c" jm)"
+done
+for f in /karo/.worktrees/coordinator/specs/open/features/533-x/request.md:'^$' /karo/rust/src/specs.rs:'"deny"' /karo/specs/../rust/a.md:'"deny"'; do
+  check "backstop: a write to ${f%%:*}" "${f#*:}" "$(printf '{"session_id":"jm","tool_name":"Write","tool_input":{"file_path":"%s"}}' "${f%%:*}" | python3 "$TOOL" hook pre)"
+done
 check "backstop: running subagent's edit passes" '^$' "$(printf '{"session_id":"jm","agent_id":"a","tool_name":"Edit","tool_input":{}}' | python3 "$TOOL" hook pre)"
 check "eli at 84 (cap 80): not blocked" '^$' "$(sread e5 eli 84 >/dev/null; pre Agent "" e5)"
 check "eli at 85: blocked" '"deny"' "$(sread e5 eli 85 >/dev/null; pre Agent "" e5)"
