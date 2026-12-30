@@ -3,12 +3,12 @@
 
 THE SOFT CAP (always on; Eli, 2026-10-24). When an account's 7-day usage reaches its cap (default 90%), each session
 on that account is told once, at its next tool call, to wind down: finish the step in hand, commit, push to a branch
-where the project uses them, write down where it stopped, and stop - not finish the task. At cap + 5 new work is
-refused (BACKSTOP), unless that would pass 100%: then there is no hard stop. Caps are per Claude account: two people can share one laptop, the login flips often, and a
+where the project uses them, write down where it stopped, and stop - not finish the task. Nothing is ever refused for
+it: the hard stop at cap + 5 is gone (Eli, 2026-12-30: he wants chosen tasks to run above the cap, and the wind-down
+was enough in practice), so don't re-add it. Caps are per Claude account: two people can share one laptop, the login flips often, and a
 project container can always run as the other account while a host tab runs as the first. Raising the cap re-arms the message at the
 new number ("warned" records the cap and window it fired at), lowering it below the usage fires it at once, and the
-weekly reset clears it. `continue` is not needed: once warned, a session hears nothing more until the cap changes,
-and only raising the cap lifts the backstop.
+weekly reset clears it. `continue` is not needed: once warned, a session hears nothing more until the cap changes.
 
 THE PER-GOAL CAP (armed by one session; the GM, 2026-10-07): "a 75% stop on a particular goal" - notes as the figure
 rises, a warning at cap-5, at the cap new work is refused. Both run side by side.
@@ -26,7 +26,7 @@ updates when the status line redraws (after each message, and every `statusLine.
 Commands (the session runs these; CLAUDE_CODE_SESSION_ID names the session):
   cap                                         every account's soft cap and latest reading
   cap <N> [--account <email or name>]         set a soft cap (this session's account by default)
-  cap off [--account <email or name>]         turn it off: no wind-down, no hard stop, no `cap` in the status line
+  cap off [--account <email or name>]         turn it off: no wind-down, no `cap` in the status line
                                               (setting a number turns it back on)
   arm <cap%> "<goal>" [--warn N] [--step N]   arm the per-goal cap (warn default cap-5, a note every N=1 points)
   disarm                                      the goal landed, or the GM said continue without a cap
@@ -34,7 +34,7 @@ Commands (the session runs these; CLAUDE_CODE_SESSION_ID names the session):
 Hooks (wired in ~/.claude/settings.json):
   statusline                 statusLine.command
   hook post                  PostToolUse: the soft-cap wind-down; the per-goal notes, warning and cap notice
-  hook pre                   PreToolUse: at soft cap + 5, or a per-goal cap, refuse new work; allow reading, git,
+  hook pre                   PreToolUse: at a per-goal cap (never the soft cap) refuse new work; allow reading, git,
                              the stop-work step, filing tasks and features, this tool
   hook end                   SessionEnd: forget the session (budget, warned, reading)
 
@@ -59,25 +59,8 @@ CREDENTIALS = os.environ.get("USAGE_CAP_CREDENTIALS") or os.path.expanduser("~/.
 TOKENS = os.path.join(DIR, "tokens.json")  # {sha256 of a token: account} - hashes only, never a token
 PROFILE_URL = os.environ.get("USAGE_CAP_PROFILE_URL") or "https://api.anthropic.com/api/oauth/profile"
 DEFAULT_CAP = 90.0
-BACKSTOP = 5.0  # points past the soft cap where new work is refused
 
-
-def _hard_stop(soft):
-    """Where new work is refused: soft cap + BACKSTOP, or None when that would pass 100% (Eli, 2026-12-13:
-    "The hard stop should not exist when it would be above 100%") - a cap of 96-100 means run to the weekly limit."""
-    if soft is None:  # the cap is off for this account
-        return None
-    stop = soft + BACKSTOP
-    return stop if stop <= 100 else None
-
-
-def _hard_stop_text(soft):
-    if soft is None:
-        return "no wind-down, no hard stop"
-    stop = _hard_stop(soft)
-    return f"hard stop at {stop:g}%" if stop is not None else "no hard stop"
-
-# At the cap these tools start new work; refused. Read, Grep, Glob, TaskStop and the like stay open.
+# At a per-goal cap these tools start new work; refused. Read, Grep, Glob, TaskStop and the like stay open.
 DISPATCH_TOOLS = {"Agent", "Task", "Workflow"}
 BLOCKED_TOOLS = {"Agent", "Task", "Workflow", "Edit", "Write", "NotebookEdit", "Skill", "SendMessage"}
 # At the cap a Bash command passes only if EVERY segment (split on ; && || |) starts with one of these: read-only
@@ -695,12 +678,7 @@ def _soft_cap_note(sid):
         "branch, not main, unless the project's own rules say otherwise); write down where you stopped and what comes "
         "next (the project's task notes or issue, and your final message). Let subagents already running finish and "
         "record their results; start no new agents or new pieces of work. Then stop and tell Eli where things stand. "
-        + (
-            f"At {_hard_stop(cap):g}% new work is refused outright. Eli lifts this by raising the cap: "
-            "python3 ~/.claude/hooks/usage_cap.py cap <N>."
-            if _hard_stop(cap) is not None
-            else "There is no hard stop at this cap (it would pass 100%)."
-        )
+        "Eli lifts this by raising the cap: python3 ~/.claude/hooks/usage_cap.py cap <N>."
     )
 
 
@@ -765,15 +743,9 @@ def hook_pre(payload):
     # complete" - so a running subagent's work passes; only its dispatching MORE agents is refused.
     if payload.get("agent_id") and (payload.get("tool_name") or "") not in DISPATCH_TOOLS:
         return
-    latest = _latest(sid)
     b = _budget(sid)
-    pct = _pct(latest)
-    soft = _soft_cap(((latest.get("account") or {}).get("uuid")))
-    over_goal = b is not None and pct is not None and pct >= b["cap"]
-    live = _live_pct(latest)
-    stop = _hard_stop(soft)
-    over_soft = live is not None and stop is not None and live >= stop
-    if not (over_goal or over_soft):
+    pct = _pct(_latest(sid))
+    if b is None or pct is None or pct < b["cap"]:
         return
     tool = payload.get("tool_name") or ""
     tool_input = payload.get("tool_input") or {}
@@ -787,23 +759,15 @@ def hook_pre(payload):
         return
     elif tool not in BLOCKED_TOOLS:
         return
-    if over_soft:
-        reason = (
-            f"Weekly soft cap backstop: 7-day usage {_fmt_pct(live)} >= soft cap {soft:g}% + {BACKSTOP:g}. New work is "
-            "refused; allowed are reading, git (commit, push to a branch), writes under /tmp, filing what Eli asked for "
-            "(files under specs/, make claim, task-add, designate, file-staged, stop-pass) and usage_cap.py. Make "
-            "sure the work is committed and pushed, say where you stopped, and stop. Only Eli lifts this, by raising the "
-            "cap: python3 ~/.claude/hooks/usage_cap.py cap <N>."
-        )
-    else:
-        reason = (
-            f"Usage cap reached: 7-day usage {_fmt_pct(pct)} >= cap {b['cap']:g}% (goal: {b['goal']}). New work is "
-            "refused; allowed are reading, git (commit), recording a running check's verdict (a reply file under /tmp, "
-            "make claims-checked / claims-triaged / record-checked), the stop-work step (scripts/sync-with-main.sh "
-            "done - no gate run: it refuses the landing and pushes the backup branch) and usage_cap.py. Let running "
-            "checks finish, record them, commit, stop, and wait for the GM. When the GM says continue: "
-            "python3 ~/.claude/hooks/usage_cap.py arm <higher cap> \"<goal>\" or ... disarm."
-        )
+    reason = (
+        f"Usage cap reached: 7-day usage {_fmt_pct(pct)} >= cap {b['cap']:g}% (goal: {b['goal']}). New work is "
+        "refused; allowed are reading, git (commit), recording a running check's verdict (a reply file under /tmp, "
+        "make claims-checked / claims-triaged / record-checked), filing what Eli asked for (files under specs/, make "
+        "claim, task-add, designate, file-staged, stop-pass), the stop-work step (scripts/sync-with-main.sh "
+        "done - no gate run: it refuses the landing and pushes the backup branch) and usage_cap.py. Let running "
+        "checks finish, record them, commit, stop, and wait for the GM. When the GM says continue: "
+        "python3 ~/.claude/hooks/usage_cap.py arm <higher cap> \"<goal>\" or ... disarm."
+    )
     print(
         json.dumps(
             {
@@ -883,7 +847,7 @@ def cmd_status(_args):
     soft = _soft_cap(acct.get("uuid"))
     warned = _load(_sid_file("warned", sid)) if sid else None
     note = " (this session was told to wind down)" if warned and warned.get("cap") == soft else ""
-    print(f"soft cap {_fmt_cap(soft)}, {_hard_stop_text(soft)}{note}")
+    print(f"soft cap {_fmt_cap(soft)}{note}")
     b = _budget(sid)
     print(f"armed: cap {b['cap']:g}%, goal: {b['goal']}" if b else "not armed in this session")
 
@@ -910,7 +874,7 @@ def cmd_cap(args):
     import argparse
 
     p = argparse.ArgumentParser(prog="usage_cap.py cap")
-    p.add_argument("cap", nargs="?", help="a percentage, or off (no wind-down, no hard stop, nothing in the status line)")
+    p.add_argument("cap", nargs="?", help="a percentage, or off (no wind-down, nothing in the status line)")
     p.add_argument("--account", help="email or display name; default: the account this session is logged in as")
     a = p.parse_args(args)
     seen = _accounts()
@@ -927,7 +891,7 @@ def cmd_cap(args):
             r = info["reading"]
             when = time.strftime(" at %a %H:%M", time.localtime(r["at"])) if r.get("at") else ""
             cap = _soft_cap(uuid)
-            print(f"{info['name']} <{info['email']}>: soft cap {_fmt_cap(cap)} ({_hard_stop_text(cap)}), "
+            print(f"{info['name']} <{info['email']}>: soft cap {_fmt_cap(cap)}, "
                   f"7-day {_fmt_pct(_live_pct(r))}{when}")
         return
     if not off and not 0 < a.cap <= 100:
@@ -950,7 +914,7 @@ def cmd_cap(args):
     caps[uuid] = entry
     _save(CAPS, caps)
     cap = None if off else a.cap
-    print(f"{info['name']} <{info['email']}>: soft cap {_fmt_cap(cap)}, {_hard_stop_text(cap)}")
+    print(f"{info['name']} <{info['email']}>: soft cap {_fmt_cap(cap)}")
 
 
 def main(argv):

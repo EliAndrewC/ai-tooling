@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test-usage-cap.sh - the self-test of usage_cap.py (the per-goal usage cap, 2026-10-07; the per-account weekly soft
-# cap, 2026-10-24: wind-down once per cap and window, re-armed by a raise, a backstop at cap + 5, two accounts apart).
+# cap, 2026-10-24: wind-down once per cap and window, re-armed by a raise, never a refusal, two accounts apart).
 # Unarmed sessions see nothing; an armed one gets a note per whole point, the warning once, the cap notice once; at the
 # cap new work is refused while reading, git, the stop-work step and the tool itself pass; a reset window and
 # SessionEnd disarm. Run directly, or by the diagram repository's `make hooks-test`.
@@ -115,9 +115,9 @@ check "wind-down says save, don't finish" 'Do NOT try to finish a long task.*req
 check "wind-down once" '^$' "$(sread e1 eli 92 >/dev/null; spost e1)"
 check "alex's session unaffected by eli's cap" '^$' "$(spost jm)"
 check "subagent gets no wind-down" '^$' "$(sread e3 eli 92 >/dev/null; printf '{"session_id":"e3","agent_id":"a","tool_name":"Read"}' | python3 "$TOOL" hook post)"
-check "below backstop: agents allowed" '^$' "$(pre Agent "" e1)"
-check "below backstop: edits allowed" '^$' "$(pre Edit "" e1)"
-check "raise to 95 (this session's account)" '^Eli <eli@example.org>: soft cap 95%, hard stop at 100%$' "$(CLAUDE_CODE_SESSION_ID=e1 python3 "$TOOL" cap 95)"
+check "over the soft cap: agents allowed" '^$' "$(pre Agent "" e1)"
+check "over the soft cap: edits allowed" '^$' "$(pre Edit "" e1)"
+check "raise to 95 (this session's account)" '^Eli <eli@example.org>: soft cap 95%$' "$(CLAUDE_CODE_SESSION_ID=e1 python3 "$TOOL" cap 95)"
 check "statusline shows the raised cap" 'cap 95%' "$(sread e1 eli 92)"
 check "raised: silent between caps" '^$' "$(sread e1 eli 94 >/dev/null; spost e1)"
 check "raised: fires again at the new cap" 'soft cap 95%' "$(sread e1 eli 95 >/dev/null; spost e1)"
@@ -127,36 +127,37 @@ check "lowered below usage: fires at once" "on Alex's account: 7-day usage 60% >
 check "eli unaffected by alex's cap" '^$' "$(sread e4 eli 60 >/dev/null; spost e4)"
 check "unknown account refused" 'no single account matches' "$(python3 "$TOOL" cap 50 --account bob 2>&1)"
 python3 "$TOOL" cap 80 >/dev/null  # s1's account (eli)
-check "backstop: alex at 55 (50+5) refused" '"deny"' "$(sread jm alex 55 >/dev/null; pre Agent "" jm)"
-check "backstop reason names the raise" 'Only Eli lifts this, by raising the cap' "$(pre Edit "" jm)"
-check "backstop: git push passes" '^$' "$(pre Bash "git push -u origin wip/x" jm)"
-check "backstop: reading passes" '^$' "$(pre Read "" jm)"
-# Paperwork passes at the hard stop (Eli, 2026-12-30); what starts work, and what hides a command in one, does not.
+# no hard stop, however far past the soft cap (Eli, 2026-12-30); it used to refuse from cap + 5
+sread jm alex 99 >/dev/null
+for t in Agent Workflow Edit Write Skill SendMessage; do check "far over the soft cap: $t passes" '^$' "$(pre "$t" "" jm)"; done
+check "far over the soft cap: a build passes" '^$' "$(pre Bash "make done" jm)"
+check "wind-down names the raise and no refusal" 'Eli lifts this by raising the cap' "$(sread n1 alex 99 >/dev/null; spost n1 | grep -viE 'refused|hard stop')"
+# the per-goal cap still refuses
+CLAUDE_CODE_SESSION_ID=jm python3 "$TOOL" arm 50 "a goal" >/dev/null
+check "goal cap: agents refused" '"deny"' "$(pre Agent "" jm)"
+check "goal cap: git push passes" '^$' "$(pre Bash "git push -u origin wip/x" jm)"
+check "goal cap: reading passes" '^$' "$(pre Read "" jm)"
+# Paperwork passes at a goal cap (Eli, 2026-12-30); what starts work, and what hides a command in one, does not.
 for c in "make file-staged COMMITTED=1" "make -C /karo/.worktrees/coordinator -s file-staged COMMITTED=1" "make -s claim SLUG=a-b" "make task-add TITLE='a; b > c | d && e' TYPE=\\\"Rule text\\\"" "make -s designate ADD=S1" "make stop-pass RULE=unfiled WHY='the cap; waits'"; do
-  check "backstop: paperwork passes: ${c:0:40}" '^$' "$(pre Bash "$c" jm)"
+  check "goal cap: paperwork passes: ${c:0:40}" '^$' "$(pre Bash "$c" jm)"
 done
 for c in "make pool-start TASKS=S1" "make quiet-job SCRIPT=/tmp/x" "make claimed" "make task-add TITLE=x; make done" "make task-add TITLE=\$(rm x)" "make task-add TITLE=\\\"\$(rm x)\\\"" "make task-add TITLE=x > /etc/y" "gitx push" "make task-add-all"; do
-  check "backstop: work refused: ${c:0:40}" '"deny"' "$(pre Bash "$c" jm)"
+  check "goal cap: work refused: ${c:0:40}" '"deny"' "$(pre Bash "$c" jm)"
 done
 for f in /karo/.worktrees/coordinator/specs/open/features/533-x/request.md:'^$' /karo/rust/src/specs.rs:'"deny"' /karo/specs/../rust/a.md:'"deny"'; do
-  check "backstop: a write to ${f%%:*}" "${f#*:}" "$(printf '{"session_id":"jm","tool_name":"Write","tool_input":{"file_path":"%s"}}' "${f%%:*}" | python3 "$TOOL" hook pre)"
+  check "goal cap: a write to ${f%%:*}" "${f#*:}" "$(printf '{"session_id":"jm","tool_name":"Write","tool_input":{"file_path":"%s"}}' "${f%%:*}" | python3 "$TOOL" hook pre)"
 done
-check "backstop: running subagent's edit passes" '^$' "$(printf '{"session_id":"jm","agent_id":"a","tool_name":"Edit","tool_input":{}}' | python3 "$TOOL" hook pre)"
-check "eli at 84 (cap 80): not blocked" '^$' "$(sread e5 eli 84 >/dev/null; pre Agent "" e5)"
-check "eli at 85: blocked" '"deny"' "$(sread e5 eli 85 >/dev/null; pre Agent "" e5)"
-check "raising lifts the backstop" '^$' "$(python3 "$TOOL" cap 90 >/dev/null; pre Agent "" e5)"
-check "cap 95: hard stop at 100 stays" 'hard stop at 100%$' "$(CLAUDE_CODE_SESSION_ID=e5 python3 "$TOOL" cap 95)"
-check "cap 99: no hard stop" 'soft cap 99%, no hard stop$' "$(CLAUDE_CODE_SESSION_ID=e5 python3 "$TOOL" cap 99)"
-check "cap 99: not blocked even at 104" '^$' "$(sread e5 eli 104 >/dev/null; pre Agent "" e5)"
-check "cap 99: wind-down says no hard stop" 'no hard stop at this cap' "$(sread e6 eli 99.5 >/dev/null; spost e6)"
-# cap off (Eli, 2026-12-17): no wind-down, no hard stop, no `cap` segment; a number turns it back on
-check "cap off" '^Eli <eli@example.org>: soft cap off, no wind-down, no hard stop$' "$(CLAUDE_CODE_SESSION_ID=e5 python3 "$TOOL" cap off)"
+check "goal cap: running subagent's edit passes" '^$' "$(printf '{"session_id":"jm","agent_id":"a","tool_name":"Edit","tool_input":{}}' | python3 "$TOOL" hook pre)"
+CLAUDE_CODE_SESSION_ID=jm python3 "$TOOL" disarm >/dev/null
+check "goal cap gone: agents pass" '^$' "$(pre Agent "" jm)"
+# cap off (Eli, 2026-12-17): no wind-down, no `cap` segment; a number turns it back on
+check "cap off" '^Eli <eli@example.org>: soft cap off$' "$(CLAUDE_CODE_SESSION_ID=e5 python3 "$TOOL" cap off)"
 check "cap off: statusline has no cap segment" '^Eli 7d 99%$' "$(sread o1 eli 99)"
 check "cap off: no wind-down at 99" '^$' "$(spost o1)"
 check "cap off: not blocked at 104" '^$' "$(sread o1 eli 104 >/dev/null; pre Agent "" o1)"
 check "cap off: listed as off" '^Eli <eli@example.org>: soft cap off' "$(python3 "$TOOL" cap | grep Eli)"
 check "cap off: alex untouched" '^Alex.*soft cap [0-9]+%' "$(python3 "$TOOL" cap | grep Alex)"
-check "cap off: status says off" 'soft cap off, no wind-down, no hard stop' "$(CLAUDE_CODE_SESSION_ID=o1 python3 "$TOOL" status)"
+check "cap off: status says off" 'soft cap off' "$(CLAUDE_CODE_SESSION_ID=o1 python3 "$TOOL" status)"
 check "bad cap word refused" 'must be a number in \(0, 100\] or off' "$(python3 "$TOOL" cap banana 2>&1)"
 check "a number turns it back on" 'cap 90%$' "$(python3 "$TOOL" cap 90 >/dev/null; sread o1 eli 50)"
 python3 "$TOOL" cap 90 >/dev/null
@@ -165,7 +166,7 @@ sread w1 eli 96 1 >/dev/null
 check "reset window: stale figure ignored" '^$' "$(spost w1; pre Agent "" w1)"
 sread w2 eli 91 1000 >/dev/null; spost w2 >/dev/null; sread w2 eli 91 9999999999 >/dev/null
 check "new window warns again" 'SOFT CAP REACHED' "$(spost w2)"
-check "status shows soft cap" 'soft cap 90%, hard stop at 95% \(this session was told to wind down\)' "$(CLAUDE_CODE_SESSION_ID=w2 python3 "$TOOL" status)"
+check "status shows soft cap" 'soft cap 90% \(this session was told to wind down\)' "$(CLAUDE_CODE_SESSION_ID=w2 python3 "$TOOL" status)"
 echo '{"session_id":"w2"}' | python3 "$TOOL" hook end
 check "session end forgets the session" '^$' "$(ls "$USAGE_CAP_DIR" | grep -- '-w2\.json')"
 check "both accounts listed" 'Eli <eli@example.org>: soft cap 90%.*' "$(python3 "$TOOL" cap | grep Eli)"
