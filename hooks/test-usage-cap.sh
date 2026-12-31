@@ -368,7 +368,7 @@ check "past the width the front parts go, the segment kept" "^${LONG}\$" "$(seg 
 printf '#!/bin/sh\necho "b 2 · tier idle"\n' >"$SEG/repo/scripts/statusline-segment"
 check "within the width the front parts stay" '^Eli 7d 60% · cap [0-9]+% · b 2 · tier idle$' "$(seg "$SEG/repo")"
 # a kept line is read here, the script started beside it and not waited for (S2031): a shell slower than the limit leaves no gap
-mkdir -p "$SEG/repo/.git/l7r-lane"; KEPT="$SEG/repo/.git/l7r-lane/segment.txt"; rm -rf "$SEG/cache"
+mkdir -p "$SEG/repo/.git/karo-lane"; KEPT="$SEG/repo/.git/karo-lane/segment.txt"; rm -rf "$SEG/cache"
 printf '#!/bin/sh\necho ran >>"%s/ran"\nsleep 1\necho late\n' "$SEG" >"$SEG/repo/scripts/statusline-segment"
 printf 'kept line\n%s\n' "$(date +%s)" >"$KEPT"
 check "a fresh kept line is shown" '· kept line$' "$(seg "$SEG/repo")"

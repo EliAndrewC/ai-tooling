@@ -430,7 +430,7 @@ KEPT_FRESH, KEPT_STALE = 10, 120  # seconds: `fresh` and `stale` of the diagram'
 
 
 def _kept_segment(root, seg):
-    """The line a project keeps in <git common dir>/l7r-lane/segment.txt (the line, then the second it was made), read here
+    """The line a project keeps in <git common dir>/karo-lane/segment.txt (the line, then the second it was made), read here
     because under load the start of a shell alone can pass SEGMENT_TIMEOUT. Past KEPT_FRESH the script is started and not
     waited for: it starts the refresh. None where there is no such file or its line is past KEPT_STALE: the script is asked."""
     try:
@@ -438,7 +438,7 @@ def _kept_segment(root, seg):
         if os.path.isfile(git):  # a worktree: `gitdir: <common>/worktrees/<name>`
             with open(git) as f:
                 git = os.path.join(root, f.read().split(":", 1)[1].strip().rsplit("/worktrees/", 1)[0])
-        with open(os.path.join(git, "l7r-lane", "segment.txt")) as f:
+        with open(os.path.join(git, "karo-lane", "segment.txt")) as f:
             line, made = f.read().splitlines()[:2]
         age = time.time() - int(made)
         if not line.strip() or age > KEPT_STALE:
