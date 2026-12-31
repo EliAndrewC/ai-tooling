@@ -256,6 +256,21 @@ def _reading_account(sid, login, resets):
     return login if _window_of(login["uuid"]) == resets else own
 
 
+def _moved_on(sid, login, acct, week, resets):
+    """Whether an idle session's line should name the login's account instead of its last reading's (Eli, 2026-12-30: after a
+    /login an idle tab went on naming the other account for as long as nobody typed in it). A running session takes up the
+    shared login at its next turn (a session with no /login of its own switched, 2026-12-30), so a figure first seen before
+    the login was written says nothing about what it bills next. A new figure decides again (_reading_account). Display
+    only: the old reading stays filed under its own account, and the caps go by it. Never on a guessed login."""
+    if not login.get("uuid") or login["uuid"] == acct.get("uuid"):
+        return False
+    prev = _latest(sid)
+    if (prev.get("seven_day"), prev.get("seven_day_resets_at")) != (week, resets):
+        return False
+    cache = _load(TOKENS) or {}
+    return any(cache.get(h) for h in _token_hashes()) and (prev.get("seen_at") or 0) < _mtime(CREDENTIALS)
+
+
 def _first_account(login, resets):
     mine = _window_of(login.get("uuid"))
     if mine is None or not isinstance(resets, (int, float)) or mine == resets:
@@ -295,8 +310,12 @@ def statusline(payload):
     week = (rl.get("seven_day") or {}).get("used_percentage")
     sid = payload.get("session_id") or ""
     resets = (rl.get("seven_day") or {}).get("resets_at")
-    acct = _reading_account(sid, _account(), resets) if sid else _account()
-    if week is not None:
+    login = _account()
+    acct = _reading_account(sid, login, resets) if sid else login
+    if sid and week is not None and _moved_on(sid, login, acct, week, resets):
+        acct = login
+        week = _live_pct(_load(_sid_file("account", acct["uuid"])) or {})
+    elif week is not None:
         prev = _latest(sid)
         same = (prev.get("seven_day"), prev.get("seven_day_resets_at")) == (week, resets)
         reading = {

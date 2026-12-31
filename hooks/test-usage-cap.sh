@@ -196,7 +196,11 @@ lread() {  # sid seven_day resets_at -> the status line under the shared login
 acctfile() { python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["account"]["name"], r["seven_day"])' "$USAGE_CAP_DIR/account-$1.json"; }
 login E; lread ev1 77 $RE >/dev/null
 login J; lread jo1 88 $RJ >/dev/null
-check "after another's /login, the old session's line names its own account" '^Ev 7d 77%' "$(lread ev1 77 $RE)"
+# an idle session (same old figure) names the login's account, which its next turn will bill (Eli, 2026-12-30); a turn that
+# still ran on the old token brings a new figure, and the line names the old account
+check "after another's /login, an idle session's line names the login's account" '^Jo 7d 88%' "$(lread ev1 77 $RE)"
+check "and its cap" 'cap 35%' "$(python3 "$TOOL" cap 35 --account jo >/dev/null; lread ev1 77 $RE; python3 "$TOOL" cap 90 --account jo >/dev/null)"
+check "a turn on the old token after the /login: its own account" '^Ev 7d 77%' "$(lread ev1 76 $RE >/dev/null; lread ev1 77 $RE)"
 check "its reading stays in its own account's file" '^Ev 77$' "$(acctfile u-ev)"
 check "the login's account file keeps its own figure" '^Jo 88$' "$(acctfile u-jo)"
 check "its soft cap is its own account's" "on Ev's account" "$(CLAUDE_CODE_SESSION_ID=ev1 python3 "$TOOL" cap 50 --account ev >/dev/null; lread ev1 77 $RE >/dev/null; spost ev1)"
