@@ -42,11 +42,14 @@ wait a minute: `status` says normal, `events/` has the start and end notices.
 
 The backup for when Eli forgets `host-priority`: user service `call-watch` (`call-watch.service` here; install `cp
 memwatch/call-watch.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now
-call-watch`). Every 15 s it lists PulseAudio source-outputs and counts one as a call only if its
+call-watch`). Every 5 s it lists PulseAudio source-outputs and counts one only if its
 `application.process.binary` is on the allowlist (`zoom`, `ZoomWebviewHost`, Chrome/Chromium, Discord: the native Zoom
-app, and Discord/Meet/Zoom in Chrome). Dictation (`parecord`/`pacat`, nerd-dictation) and Claude Code's voice never
-count: allowlist, not denylist. A stream present 2 polls in a row (~30 s) starts `host-priority 8G 6h call` if no mode is
-on; 8 polls without one (~2 min) ends it (`off call-ended`), only if the mode is still `call`. A manual mode (rpg, meeting,
+app, and Discord/Zoom in Chrome). Dictation (`parecord`/`pacat`, nerd-dictation) and Claude Code's voice never
+count: allowlist, not denylist. **Chrome's microphone is a call only if a Discord or Zoom tab was the window in front at some moment while the stream
+ran** (title pattern `TABS`), or after 15 min of it (2026-12-31: Eli dictated into a website, the cap fell to 8 GB for 4 min and memguard killed two karo
+processes; his calls are only Zoom and Discord). PulseAudio doesn't say which tab records. Limit: looking at Discord while dictating elsewhere counts as a
+call. Google Meet counts only by the 15 min. Test: `memwatch/test-call-watch.sh` (~5 s). A call for 6 polls in a row (~30 s) starts `host-priority 8G 6h call` if no mode is
+on; 24 polls without a stream (~2 min) ends it (`off call-ended`), only if the mode is still `call`. A manual mode (rpg, meeting,
 custom) is never ended by it; if one runs out mid-call, call mode follows. `host-priority off` during a call holds it off
 until that call is over. `call-watch --once` prints what it sees now. Log: `journalctl --user -u call-watch`.
 Not yet confirmed on a real call: whether Discord in Chrome keeps the mic stream while self-muted (check with `--once`).
