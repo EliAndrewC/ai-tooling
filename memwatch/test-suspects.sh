@@ -15,5 +15,7 @@ new; for i in $(seq 100 120); do proc $i rustc 1 400000; done; for i in $(seq 20
 hasnt "ordinary builds, nested shells and many tiny sleeps are no runaway" "RUNAWAY"
 new; proc 1 2.1.358 0 300000; proc 2 claude 0 300000; echo 99999 >> "$T/s/a/cgroup.procs"
 has "Claude Code under its version number counts as claude; an ended process is skipped" "claude x2 0.6 GB"
+new; for i in $(seq 100 120); do proc $i claude $((i - 1)) 90000; done
+hasnt "Claude Code is never called a runaway" "RUNAWAY"
 new; o=$(SUSPECTS_PROC="$T/p" python3 -I suspects.py "$T/s"); [ -z "$o" ] && echo "ok    no processes: no line" || { echo "FAIL  empty: $o"; fails=1; }
 [ $fails = 0 ] && echo "all passed" || { echo failed; exit 1; }

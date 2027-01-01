@@ -41,6 +41,8 @@ if not info:
 gb = lambda n: f"{held[n] / 1048576:.1f} GB"
 out = "By program: " + "; ".join(f"{n} x{count[n]} {gb(n)}" for n, _ in held.most_common(3)) + "."
 for n, _ in held.most_common():
+    if n == "claude":
+        continue  # sessions start sessions; never one to stop
     if chain[n] >= CHAIN:
         out += f" RUNAWAY: {n} has started itself {chain[n]} times in a row ({count[n]} copies, {gb(n)}): stop what started it, then the copies."
     elif count[n] >= COPIES and held[n] >= COPIES_GB * 1048576:

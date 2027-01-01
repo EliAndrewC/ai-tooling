@@ -253,7 +253,14 @@ memguard.py:
 **Who filled the cap (2026-12-31):** the low-memory warning and both kill texts end with a line from `suspects.py`: the three programs holding
 most, all their processes added up, and `RUNAWAY` when one has started itself 12+ times in a row (or `LIKELY RUNAWAY`: 150+ copies, 1 GB+).
 memguard takes the biggest *process*, so a swarm escapes it: a test program that started itself held 5.9 GB in 394 copies while five innocent
-processes died. It only names the swarm, it doesn't kill it. By hand: `python3 -I memwatch/suspects.py <slice>`. Test: `memwatch/test-suspects.sh` (~1 s).
+processes died. By hand: `python3 -I memwatch/suspects.py <slice>`. Test: `memwatch/test-suspects.sh` (~1 s).
+
+**A program that keeps starting itself goes as a whole (Eli, 2026-12-31):** when memguard is about to kill anyway, and one program has 12+ copies in a row
+(`MEMGUARD_RUNAWAY_CHAIN`), each the child of the one before, holding more than the biggest process does, it kills all copies instead. A copy =
+same container, same program file, exactly the same arguments, so nested shells and makes don't count. Claude Code never does (name, version number or
+program file). Copies side by side are only named in the notice, not killed: that can be honest parallel work. It freezes them (SIGSTOP), looks again until
+none is new, kills, and keeps looking for 3 s, because one copy caught between fork and exec begins the chain again. The process that started the first
+copy stays. Test: `memwatch/test-memguard-runaway.sh` (~15 s, real processes in a scope of their own, with a fake `claude` chain that must live).
 
 The kernel's own OOM kills (at the cap, without thrashing) are still reported by memwatch to everyone, but
 can't be targeted: the process is gone before memwatch can read its environment.
