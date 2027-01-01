@@ -191,6 +191,11 @@ cap = read(os.path.join(a.slice, "memory.max")).strip()
 cap = gb(int(cap) / 1024) if cap.isdigit() else "?"
 ws = gb(a.ws / 1024)
 hm = time.strftime("%H:%M")
+try:  # who holds the memory by program: a swarm of small processes never is the biggest one (2026-12-31)
+    suspects = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "suspects.py"), a.slice],
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+except Exception:
+    suspects = ""
 L = a.label + (": " if a.label else "")
 what = "%s in the %s container (%s GB)" % (vcomm, where, gb(size))
 why = ("The Claude containers were at or close to their shared %s GB memory cap (%s GB in use, not counting caches) and fully stalled "
@@ -207,7 +212,7 @@ if len(group) > 1:
 else:
     mine = (L + "MEMGUARD KILLED ONE OF YOUR PROCESSES at %s: %s in the %s container (%s GB; command: `%s`). "
             "%s, so memguard kills "
-            "the biggest process in the containers, and that was yours. It was not a bug in your code. Do "
+            "the biggest process in the containers, and that was yours; what filled the cap may be something else. Do "
             "NOT re-run it as it was, and do not let a script, pool or queue relaunch it at the same size: "
             "cut the parallelism or batch size at least in half, or wait for other work to finish. If your "
             "work fills the cap again, memguard kills the whole command it belongs to, not just one "
@@ -222,12 +227,17 @@ general = (L + "MEMGUARD at %s: the Claude containers were stalled at their shar
            "(parallel jobs, test browsers, big data loads) until usage drops."
            % (hm, cap, ws, a.stall, killed, owner))
 
+if suspects:
+    mine, general = mine + " " + suspects, general + " " + suspects
+
 log = "memguard%s: %s %s pid %d (%s, %s GB%s; slice in use %s of %s GB) sessions %s keys %s" % (
     " DRY RUN" if a.dry_run else "", "would kill" if a.dry_run else "killed", vcomm, victim, where,
     gb(size), "; whole command, %d procs %s GB" % (len(group), gb(total)) if len(group) > 1 else "",
     ws, cap,
     ",".join(sids) or "-", " ".join(sorted(keys)) or "-")
 print(log)
+if suspects:
+    print("memguard: " + suspects)
 if a.dry_run:
     sys.exit(0)
 

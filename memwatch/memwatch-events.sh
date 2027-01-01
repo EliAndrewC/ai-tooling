@@ -163,7 +163,7 @@ while :; do
     warn_at=$(( cap - ${MEMWATCH_WARN_BELOW_CAP_MB:-1024} * 1048576 ))
     if [ "$warned" = 0 ] && [ "$cur" -ge "$warn_at" ]; then
       container_names
-      emit "${LABEL}LOW MEMORY WARNING at $(date +%H:%M): the Claude containers' processes and kernel are using $(gb "$cur") of their shared $(gb "$cap") GB memory cap$(per_container), plus $(gb "$(( raw - cur ))") GB of file and directory caches the kernel frees on demand (not counted). At $(gb "$cap") GB processes in them get killed: by memguard, which takes the biggest one and tells the session that started it, or by the kernel. Biggest now: $(top_procs). Nothing has been killed yet. If you started memory-heavy work (parallel jobs, test browsers, big data loads), consider scaling it down or waiting, and watch for commands dying with \"Killed\" / exit 137."
+      emit "${LABEL}LOW MEMORY WARNING at $(date +%H:%M): the Claude containers' processes and kernel are using $(gb "$cur") of their shared $(gb "$cap") GB memory cap$(per_container), plus $(gb "$(( raw - cur ))") GB of file and directory caches the kernel frees on demand (not counted). At $(gb "$cap") GB processes in them get killed: by memguard, which takes the biggest one and tells the session that started it, or by the kernel. Biggest now: $(top_procs). $(timeout 10 python3 -I "$HERE/suspects.py" "$SLICE" 2>/dev/null) Nothing has been killed yet. If you started memory-heavy work (parallel jobs, test browsers, big data loads), consider scaling it down or waiting, and watch for commands dying with \"Killed\" / exit 137."
       warned=1
     elif [ "$warned" = 1 ] && [ "$cur" -lt $(( warn_at - 512 * 1048576 )) ]; then
       warned=0
