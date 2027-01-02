@@ -436,6 +436,9 @@ set -g set-clipboard on
 set -g set-titles on
 set -g set-titles-string "#{pane_title}"
 set -as terminal-features ",xterm*:title"
+# Links under words (Claude Code prints reports as such) reach the terminal, which opens them on
+# Ctrl+click. Without this tmux drops the address and leaves plain colored text (2027-01-02).
+set -as terminal-features ",xterm*:hyperlinks"
 # The tab title follows a change within a second (the default status refresh is 15 s).
 set -g status-interval 1'
 # Clipboard bridge (2026-10-10): GNOME Terminal ignores OSC 52, so a copy inside tmux never reached the
